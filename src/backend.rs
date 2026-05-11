@@ -7,7 +7,6 @@ use tower_lsp::{Client, LanguageServer};
 use tracing::{debug, info};
 
 pub struct Backend {
-    #[allow(dead_code)]
     client: Client,
     documents: Arc<DocumentStore>,
 }
