@@ -2,7 +2,7 @@ use tower_lsp::{LspService, Server};
 use tracing_subscriber::{fmt, EnvFilter};
 
 mod backend;
-#[allow(dead_code)] // wired into Backend in Task 16; remove this attribute then
+mod completion;
 mod config;
 mod document;
 mod file_kind;

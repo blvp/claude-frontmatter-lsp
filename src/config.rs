@@ -1,3 +1,6 @@
+//! Server configuration (wired into Backend in Task 16).
+#![allow(dead_code)]
+
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

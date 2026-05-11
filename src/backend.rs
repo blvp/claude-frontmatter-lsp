@@ -81,4 +81,8 @@ impl LanguageServer for Backend {
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
         Ok(handle_hover(&self.documents, params).await)
     }
+
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        Ok(crate::completion::handle_completion(&self.documents, params).await)
+    }
 }
