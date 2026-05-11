@@ -1,6 +1,5 @@
 use super::{body_vars, BodyVarDef, FieldDef, Required, Schema, ValueKind};
 
-#[allow(dead_code)] // used in Task 15+ (completion)
 pub const BUILTIN_AGENTS: &[&str] = &["general-purpose", "Explore", "Plan"];
 
 pub const FIELDS: &[FieldDef] = &[
