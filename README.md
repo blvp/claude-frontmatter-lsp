@@ -45,11 +45,11 @@ Download from [GitHub Releases](https://github.com/blvp/claude-frontmatter-lsp/r
 
 | Platform | Asset |
 |----------|-------|
-| macOS ARM | `claude-frontmatter-lsp-*-aarch64-macos.tar.gz` |
-| macOS Intel | `claude-frontmatter-lsp-*-x86_64-macos.tar.gz` |
-| Linux ARM | `claude-frontmatter-lsp-*-aarch64-linux.tar.gz` |
-| Linux x86_64 | `claude-frontmatter-lsp-*-x86_64-linux.tar.gz` |
-| Windows x86_64 | `claude-frontmatter-lsp-*-x86_64-windows.zip` |
+| macOS ARM | `claude-frontmatter-lsp-*-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `claude-frontmatter-lsp-*-x86_64-apple-darwin.tar.gz` |
+| Linux ARM | `claude-frontmatter-lsp-*-aarch64-unknown-linux-gnu.tar.gz` |
+| Linux x86_64 | `claude-frontmatter-lsp-*-x86_64-unknown-linux-gnu.tar.gz` |
+| Windows x86_64 | `claude-frontmatter-lsp-*-x86_64-pc-windows-msvc.zip` |
 
 Extract and place the `claude-frontmatter-lsp` binary somewhere on your `$PATH`.
 
@@ -108,11 +108,11 @@ vim.lsp.enable("claude-frontmatter-lsp")
 
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|
-| `diagnostics.debounce_ms` | u64 | 300 | Diagnostic publish debounce in milliseconds |
-| `diagnostics.enabled` | bool | true | Set to `false` to disable diagnostics and keep only completion + hover |
-| `crossref.personal_scope` | bool | true | Index `~/.claude/{agents,skills,commands}/` at startup |
-| `crossref.extra_dirs` | string[] | `[]` | Additional roots to index (e.g., plugin directories under development) |
-| `body_vars.enabled` | bool | true | Set to `false` to disable body-variable completion |
+| `diagnostics_debounce_ms` | u64 | 300 | Diagnostic publish debounce in milliseconds |
+| `diagnostics_enabled` | bool | true | Set to `false` to disable diagnostics and keep only completion + hover |
+| `crossref_personal_scope` | bool | true | Index `~/.claude/{agents,skills,commands}/` at startup |
+| `crossref_extra_dirs` | string[] | `[]` | Additional roots to index (e.g., plugin directories under development) |
+| `body_vars_enabled` | bool | true | Set to `false` to disable body-variable completion |
 
 ## Troubleshooting
 
@@ -123,11 +123,11 @@ structured log output to stderr:
 RUST_LOG=claude_frontmatter_lsp=debug nvim foo.md
 ```
 
-**Server not attaching** — The server uses `root_markers = { ".claude", ".git" }` to locate the
-workspace root. Confirm that an ancestor directory of the file you're editing contains either a
-`.claude/` directory or a `.git/` directory. Without a matching ancestor the server will not attach
-to the buffer. Setting `single_file_support = true` (shown above) enables the server even when no
-root marker is found.
+**Server not attaching** — Confirm the file is under a directory tree containing `.claude/` (the
+server uses this as the workspace root). The `root_markers = { ".claude", ".git" }` in the Neovim
+config above is a client-side hint that tells Neovim when to launch the server; `.git/` is not used
+by the server itself to locate the workspace root. Setting `single_file_support = true` (shown
+above) enables the server even when no root marker is found.
 
 ## Roadmap
 

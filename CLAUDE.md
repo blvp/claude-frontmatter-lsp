@@ -153,11 +153,11 @@ Debug tracing: `RUST_LOG=claude_frontmatter_lsp=debug nvim myfile.md`
 
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|
-| `diagnostics.debounce_ms` | u64 | 300 | Diagnostic publish debounce in milliseconds |
-| `diagnostics.enabled` | bool | true | Off-switch for diagnostics |
-| `crossref.personal_scope` | bool | true | Index `~/.claude/{agents,skills,commands}/` at startup |
-| `crossref.extra_dirs` | string[] | `[]` | Additional roots to index |
-| `body_vars.enabled` | bool | true | Disable body-variable completion |
+| `diagnostics_debounce_ms` | u64 | 300 | Diagnostic publish debounce in milliseconds |
+| `diagnostics_enabled` | bool | true | Off-switch for diagnostics |
+| `crossref_personal_scope` | bool | true | Index `~/.claude/{agents,skills,commands}/` at startup |
+| `crossref_extra_dirs` | string[] | `[]` | Additional roots to index |
+| `body_vars_enabled` | bool | true | Disable body-variable completion |
 
 ---
 
@@ -176,7 +176,8 @@ Debug tracing: `RUST_LOG=claude_frontmatter_lsp=debug nvim myfile.md`
   `did_change`, so only the final edit in a burst triggers validation.
 
 - `WorkspaceIndex` is lazily populated; the workspace root is determined as the nearest ancestor
-  directory that contains a `.claude/` subdirectory (or `.git/` as fallback).
+  directory that contains a `.claude/` subdirectory. There is no `.git/` fallback in the server —
+  `.git` appears only in the Neovim `root_markers` config as a client-side attach hint.
 
 - `Schema::field()` does a linear scan over the field list. This is intentional — field lists are
   ~16 entries; a hash map would be premature optimization and harder to read.
