@@ -140,9 +140,22 @@ mod tests {
     fn covers_all_documented_fields() {
         let names: Vec<&str> = FIELDS.iter().map(|f| f.name).collect();
         for required in [
-            "name", "description", "tools", "disallowedTools", "model", "permissionMode",
-            "maxTurns", "skills", "mcpServers", "hooks", "memory", "background", "effort",
-            "isolation", "color", "initialPrompt",
+            "name",
+            "description",
+            "tools",
+            "disallowedTools",
+            "model",
+            "permissionMode",
+            "maxTurns",
+            "skills",
+            "mcpServers",
+            "hooks",
+            "memory",
+            "background",
+            "effort",
+            "isolation",
+            "color",
+            "initialPrompt",
         ] {
             assert!(names.contains(&required), "{required} missing");
         }

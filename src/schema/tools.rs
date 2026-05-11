@@ -3,13 +3,21 @@
 /// as snippet variants.
 pub const KNOWN_TOOLS: &[&str] = &[
     // File I/O
-    "Read", "Write", "Edit", "NotebookEdit",
+    "Read",
+    "Write",
+    "Edit",
+    "NotebookEdit",
     // Search / shell
-    "Bash", "Grep", "Glob",
+    "Bash",
+    "Grep",
+    "Glob",
     // Web
-    "WebFetch", "WebSearch",
+    "WebFetch",
+    "WebSearch",
     // Orchestration
-    "Skill", "Agent", "Task",
+    "Skill",
+    "Agent",
+    "Task",
     // Permissions / planning meta-tools
     "ExitPlanMode",
 ];

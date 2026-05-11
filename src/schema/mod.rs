@@ -77,3 +77,27 @@ impl Schema {
         self.fields.iter().find(|f| f.name == name)
     }
 }
+
+use crate::file_kind::FileKind;
+
+pub fn for_kind(kind: FileKind) -> Schema {
+    match kind {
+        FileKind::Skill | FileKind::SlashCommand => skill::SCHEMA,
+        FileKind::Subagent => agent::SCHEMA,
+        FileKind::OutputStyle => output_style::SCHEMA,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_kind::FileKind;
+
+    #[test]
+    fn dispatch_returns_correct_schema() {
+        assert_eq!(for_kind(FileKind::Skill).name, "skill");
+        assert_eq!(for_kind(FileKind::SlashCommand).name, "skill");
+        assert_eq!(for_kind(FileKind::Subagent).name, "agent");
+        assert_eq!(for_kind(FileKind::OutputStyle).name, "output-style");
+    }
+}
