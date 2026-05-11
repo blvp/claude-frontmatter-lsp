@@ -1,3 +1,4 @@
+use saphyr::LoadableYamlNode as _;
 use std::ops::Range;
 
 /// Result of locating the frontmatter block in a markdown file.
@@ -68,6 +69,133 @@ pub fn locate(text: &str) -> Option<BlockLocation> {
         body_start: text.len(),
         terminated: false,
     })
+}
+
+/// A flat key/value pair parsed out of the frontmatter top-level mapping.
+///
+/// `name` is a clone of the key string (cloned to avoid lifetime conflict with the owned
+/// `value` node). `name_span` and `value_span` are absolute byte ranges into the original
+/// `text` passed to `parse()`.
+#[derive(Debug)]
+pub struct ParsedField {
+    pub name: String,
+    pub name_span: Range<usize>,
+    pub value_span: Range<usize>,
+    pub value: saphyr::MarkedYaml<'static>,
+}
+
+#[derive(Debug)]
+pub struct Parsed {
+    pub location: BlockLocation,
+    pub fields: Vec<ParsedField>,
+    pub error: Option<String>,
+}
+
+/// Parse the frontmatter block. Returns `None` if there is no block at all.
+///
+/// Spans are absolute byte offsets into the original `text` string.
+///
+/// Note: `MarkedYaml` borrows from its source string. To avoid tying the returned
+/// `Parsed` to the lifetime of `text`, scalar string data is cloned into owned
+/// `MarkedYaml<'static>` nodes. The `name` field is likewise a `String`.
+pub fn parse(text: &str) -> Option<Parsed> {
+    let location = locate(text)?;
+    let yaml_slice = &text[location.yaml.clone()];
+    let offset = location.yaml.start;
+
+    let docs = match saphyr::MarkedYaml::load_from_str(yaml_slice) {
+        Ok(d) => d,
+        Err(e) => {
+            return Some(Parsed {
+                location,
+                fields: vec![],
+                error: Some(format!("YAML parse error: {e}")),
+            });
+        }
+    };
+
+    let mut fields = Vec::new();
+    if let Some(doc) = docs.into_iter().next() {
+        if let saphyr::YamlData::Mapping(map) = doc.data {
+            for (k, v) in map {
+                // Only process string keys (typical for frontmatter).
+                let Some(name_str) = k.data.as_str() else {
+                    continue;
+                };
+                let name = name_str.to_owned();
+                let name_span = absolute_span(&k, offset);
+                let value_span = absolute_span(&v, offset);
+                // Convert to a 'static node so Parsed doesn't borrow from `text`.
+                let value = into_static(v);
+                fields.push(ParsedField {
+                    name,
+                    name_span,
+                    value_span,
+                    value,
+                });
+            }
+        }
+    }
+
+    Some(Parsed {
+        location,
+        fields,
+        error: None,
+    })
+}
+
+/// Convert a borrowed `MarkedYaml<'_>` into an owned `MarkedYaml<'static>` by cloning
+/// string content. Non-string scalars (integers, booleans, floats, null) are value types
+/// and don't borrow, so they are simply re-wrapped.
+fn into_static(node: saphyr::MarkedYaml<'_>) -> saphyr::MarkedYaml<'static> {
+    use saphyr::{MarkedYaml, YamlData};
+    let data: YamlData<'static, MarkedYaml<'static>> = match node.data {
+        YamlData::Value(scalar) => YamlData::Value(scalar_into_static(scalar)),
+        YamlData::Sequence(seq) => YamlData::Sequence(seq.into_iter().map(into_static).collect()),
+        YamlData::Mapping(map) => YamlData::Mapping(
+            map.into_iter()
+                .map(|(k, v)| (into_static(k), into_static(v)))
+                .collect(),
+        ),
+        YamlData::Alias(i) => YamlData::Alias(i),
+        YamlData::BadValue => YamlData::BadValue,
+        YamlData::Representation(cow, style, tag) => YamlData::Representation(
+            std::borrow::Cow::Owned(cow.into_owned()),
+            style,
+            tag.map(|t| std::borrow::Cow::Owned(t.into_owned())),
+        ),
+        YamlData::Tagged(tag, boxed) => YamlData::Tagged(
+            std::borrow::Cow::Owned(tag.into_owned()),
+            Box::new(into_static(*boxed)),
+        ),
+    };
+    MarkedYaml {
+        span: node.span,
+        data,
+    }
+}
+
+fn scalar_into_static(scalar: saphyr::Scalar<'_>) -> saphyr::Scalar<'static> {
+    use saphyr::Scalar;
+    match scalar {
+        Scalar::Null => Scalar::Null,
+        Scalar::Boolean(b) => Scalar::Boolean(b),
+        Scalar::Integer(i) => Scalar::Integer(i),
+        Scalar::FloatingPoint(f) => Scalar::FloatingPoint(f),
+        Scalar::String(cow) => Scalar::String(std::borrow::Cow::Owned(cow.into_owned())),
+    }
+}
+
+/// Convert a node's span to an absolute byte range in the original text.
+///
+/// `offset` is the byte offset of the YAML slice's start within the original text.
+/// Saphyr's `Marker::index()` returns a char-index. For ASCII-only frontmatter keys and
+/// values (the typical case), char index == byte index. Mixed-ASCII/UTF-8 content may see
+/// slight span inaccuracies on multibyte characters.
+fn absolute_span(node: &saphyr::MarkedYaml<'_>, offset: usize) -> Range<usize> {
+    let start = node.span.start.index() + offset;
+    let end = node.span.end.index() + offset;
+    start..end
 }
 
 #[cfg(test)]
@@ -142,5 +270,29 @@ mod tests {
         let loc = locate(text).unwrap();
         assert!(loc.terminated);
         assert_eq!(&text[loc.body_start..], "body\n");
+    }
+
+    #[test]
+    fn parse_simple_block() {
+        let text = "---\nname: foo\ndescription: hi\n---\nbody\n";
+        let p = parse(text).unwrap();
+        assert!(p.error.is_none());
+        assert_eq!(p.fields.len(), 2);
+        assert_eq!(p.fields[0].name, "name");
+        assert_eq!(p.fields[1].name, "description");
+        assert_eq!(&text[p.fields[0].name_span.clone()], "name");
+    }
+
+    #[test]
+    fn parse_records_yaml_error() {
+        // Saphyr rejects mapping values in invalid indentation contexts.
+        let text = "---\nfoo: bar\n  bad: indent\n---\nbody\n";
+        let p = parse(text).unwrap();
+        assert!(p.error.is_some());
+    }
+
+    #[test]
+    fn parse_returns_none_when_no_block() {
+        assert!(parse("just body\n").is_none());
     }
 }
