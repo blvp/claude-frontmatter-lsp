@@ -1,14 +1,20 @@
+use crate::diagnostics::validate_document;
 use crate::document::DocumentStore;
 use crate::hover::handle_hover;
+use dashmap::DashMap;
 use std::sync::Arc;
+use tokio::task::JoinHandle;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer};
 use tracing::{debug, info};
 
+const DEBOUNCE_MS: u64 = 300;
+
 pub struct Backend {
     client: Client,
     documents: Arc<DocumentStore>,
+    pending_diagnostics: Arc<DashMap<Url, JoinHandle<()>>>,
 }
 
 impl Backend {
@@ -16,7 +22,29 @@ impl Backend {
         Self {
             client,
             documents: Arc::new(DocumentStore::new()),
+            pending_diagnostics: Arc::new(DashMap::new()),
         }
+    }
+
+    fn schedule_diagnostics(&self, uri: Url) {
+        if let Some((_, handle)) = self.pending_diagnostics.remove(&uri) {
+            handle.abort();
+        }
+        let client = self.client.clone();
+        let documents = self.documents.clone();
+        let pending = self.pending_diagnostics.clone();
+        let task_uri = uri.clone();
+
+        let handle = tokio::spawn(async move {
+            tokio::time::sleep(tokio::time::Duration::from_millis(DEBOUNCE_MS)).await;
+            let diags = validate_document(&task_uri, &documents).await;
+            client
+                .publish_diagnostics(task_uri.clone(), diags, None)
+                .await;
+            pending.remove(&task_uri);
+        });
+
+        self.pending_diagnostics.insert(uri, handle);
     }
 }
 
@@ -54,8 +82,12 @@ impl LanguageServer for Backend {
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let uri = params.text_document.uri.clone();
         debug!("did_open: {uri}");
-        self.documents
-            .open(uri, params.text_document.version, params.text_document.text);
+        self.documents.open(
+            uri.clone(),
+            params.text_document.version,
+            params.text_document.text,
+        );
+        self.schedule_diagnostics(uri);
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
@@ -70,12 +102,19 @@ impl LanguageServer for Backend {
                 )
                 .await;
         }
+        self.schedule_diagnostics(uri);
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = &params.text_document.uri;
         debug!("did_close: {uri}");
+        if let Some((_, handle)) = self.pending_diagnostics.remove(uri) {
+            handle.abort();
+        }
         self.documents.close(uri);
+        self.client
+            .publish_diagnostics(uri.clone(), vec![], None)
+            .await;
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {

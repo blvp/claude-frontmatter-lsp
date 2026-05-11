@@ -4,6 +4,7 @@ use tracing_subscriber::{fmt, EnvFilter};
 mod backend;
 mod completion;
 mod config;
+mod diagnostics;
 mod document;
 mod file_kind;
 mod frontmatter;
