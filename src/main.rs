@@ -4,6 +4,8 @@ use tracing_subscriber::{fmt, EnvFilter};
 mod backend;
 #[allow(dead_code)] // wired into Backend in Task 16; remove this attribute then
 mod config;
+#[allow(dead_code)] // wired into Backend in Task 14; remove this attribute then
+mod document;
 
 use backend::Backend;
 
