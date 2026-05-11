@@ -36,7 +36,7 @@ pub async fn handle_completion(
     Some(CompletionResponse::Array(items))
 }
 
-fn key_items(schema: schema::Schema, text: &str, partial: &str) -> Vec<CompletionItem> {
+pub fn key_items(schema: schema::Schema, text: &str, partial: &str) -> Vec<CompletionItem> {
     let already_present = collect_existing_keys(text);
     schema
         .fields
@@ -70,7 +70,7 @@ fn key_item(f: &FieldDef) -> CompletionItem {
     }
 }
 
-fn value_items(
+pub fn value_items(
     schema: schema::Schema,
     field: &str,
     _text: &str,
@@ -169,7 +169,7 @@ fn enum_item(variant: &str, f: &FieldDef) -> CompletionItem {
     }
 }
 
-fn body_var_items(schema: schema::Schema, text: &str, partial: &str) -> Vec<CompletionItem> {
+pub fn body_var_items(schema: schema::Schema, text: &str, partial: &str) -> Vec<CompletionItem> {
     let user_args = collect_user_declared_arguments(text);
     let mut items: Vec<CompletionItem> = schema
         .body_vars
@@ -257,68 +257,5 @@ fn value_kind_short(k: &ValueKind) -> &'static str {
         ValueKind::StringOrList => "string|list",
         ValueKind::Free => "free",
         ValueKind::Object => "object",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::schema::skill;
-
-    /// Helper: call value_items with a dummy URI and empty workspace index.
-    fn value_items_test(
-        schema: crate::schema::Schema,
-        field: &str,
-        text: &str,
-    ) -> Vec<CompletionItem> {
-        let uri = Url::parse("file:///tmp/test.md").unwrap();
-        let ws = crate::workspace::WorkspaceIndex::new();
-        value_items(schema, field, text, &uri, &ws)
-    }
-
-    #[test]
-    fn key_items_filter_by_partial() {
-        let items = key_items(skill::SCHEMA, "---\n---\n", "us");
-        let names: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-        assert!(names.contains(&"user-invocable"));
-    }
-
-    #[test]
-    fn key_items_exclude_already_present_keys() {
-        let items = key_items(skill::SCHEMA, "---\nname: foo\n---\n", "");
-        let names: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-        assert!(!names.contains(&"name"));
-    }
-
-    #[test]
-    fn enum_value_completion() {
-        let items = value_items_test(skill::SCHEMA, "effort", "---\n---\n");
-        let names: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-        assert!(names.contains(&"low"));
-        assert!(names.contains(&"max"));
-    }
-
-    #[test]
-    fn enum_or_pattern_value_includes_snippet() {
-        let items = value_items_test(skill::SCHEMA, "model", "---\n---\n");
-        assert!(items.iter().any(|i| i.label.contains("claude-")));
-        assert!(items.iter().any(|i| i.label == "sonnet"));
-    }
-
-    #[test]
-    fn body_var_items_from_user_arguments() {
-        let text = "---\narguments: issue branch\n---\n";
-        let items = body_var_items(skill::SCHEMA, text, "");
-        let names: Vec<String> = items.iter().map(|i| i.label.clone()).collect();
-        assert!(names.contains(&"$issue".to_string()));
-        assert!(names.contains(&"$branch".to_string()));
-    }
-
-    #[test]
-    fn body_var_items_include_builtins() {
-        let items = body_var_items(skill::SCHEMA, "---\n---\n", "");
-        let names: Vec<String> = items.iter().map(|i| i.label.clone()).collect();
-        assert!(names.contains(&"$ARGUMENTS".to_string()));
-        assert!(names.contains(&"${CLAUDE_SKILL_DIR}".to_string()));
     }
 }
