@@ -23,6 +23,7 @@ pub enum ValueKind {
     Int,
     /// Slug pattern `^[a-z0-9-]{1,max_len}$`
     Slug {
+        #[allow(dead_code)] // used in Task 15+ (diagnostics)
         max_len: usize,
     },
     Enum(&'static [&'static str]),
@@ -52,6 +53,7 @@ pub enum ValueKind {
 #[derive(Debug, Clone)]
 pub struct FieldDef {
     pub name: &'static str,
+    #[allow(dead_code)] // used in Task 15+ (diagnostics/completion)
     pub required: Required,
     pub value_kind: ValueKind,
     pub description_md: &'static str,
@@ -67,6 +69,7 @@ pub struct BodyVarDef {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Schema {
+    #[allow(dead_code)] // used in Task 15+ (tests/diagnostics)
     pub name: &'static str,
     pub fields: &'static [FieldDef],
     pub body_vars: &'static [BodyVarDef],

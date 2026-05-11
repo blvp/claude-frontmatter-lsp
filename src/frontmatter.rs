@@ -81,6 +81,7 @@ pub struct ParsedField {
     pub name: String,
     pub name_span: Range<usize>,
     pub value_span: Range<usize>,
+    #[allow(dead_code)] // used in Task 15+ (completion/diagnostics)
     pub value: saphyr::MarkedYaml<'static>,
 }
 
@@ -88,6 +89,7 @@ pub struct ParsedField {
 pub struct Parsed {
     pub location: BlockLocation,
     pub fields: Vec<ParsedField>,
+    #[allow(dead_code)] // used in Task 15+ (diagnostics)
     pub error: Option<String>,
 }
 

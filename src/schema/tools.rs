@@ -1,6 +1,7 @@
 /// Names of well-known tools that can appear in `allowed-tools`, `tools`, or `disallowedTools`.
 /// The list does not include parameterized forms (e.g. `Bash(git *)`); completion handles those
 /// as snippet variants.
+#[allow(dead_code)] // used in Task 15+ (completion)
 pub const KNOWN_TOOLS: &[&str] = &[
     // File I/O
     "Read",
