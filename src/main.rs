@@ -1,19 +1,6 @@
+use claude_frontmatter_lsp::backend::Backend;
 use tower_lsp::{LspService, Server};
 use tracing_subscriber::{fmt, EnvFilter};
-
-mod backend;
-mod completion;
-mod config;
-mod diagnostics;
-mod document;
-mod file_kind;
-mod frontmatter;
-mod hover;
-mod position;
-mod schema;
-mod workspace;
-
-use backend::Backend;
 
 #[tokio::main]
 async fn main() {

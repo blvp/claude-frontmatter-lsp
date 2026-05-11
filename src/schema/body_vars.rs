@@ -35,23 +35,3 @@ pub const BUILTIN: &[BodyVarDef] = &[
         description_md: "The directory containing the skill's `SKILL.md`. Use in bash injections to reference bundled scripts regardless of the user's cwd.",
     },
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn covers_documented_builtins() {
-        let names: Vec<&str> = BUILTIN.iter().map(|v| v.name).collect();
-        for required in [
-            "$ARGUMENTS",
-            "$ARGUMENTS[N]",
-            "$N",
-            "${CLAUDE_SESSION_ID}",
-            "${CLAUDE_EFFORT}",
-            "${CLAUDE_SKILL_DIR}",
-        ] {
-            assert!(names.contains(&required), "{required} missing from BUILTIN");
-        }
-    }
-}

@@ -10,6 +10,10 @@ repository = "https://github.com/blvp/claude-frontmatter-lsp"
 name = "claude-frontmatter-lsp"
 path = "src/main.rs"
 
+[lib]
+name = "claude_frontmatter_lsp"
+path = "src/lib.rs"
+
 [dependencies]
 tower-lsp = "0.20"
 tokio = { version = "1", features = ["full"] }
