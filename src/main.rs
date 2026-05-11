@@ -6,6 +6,8 @@ mod backend;
 mod config;
 #[allow(dead_code)] // wired into Backend in Task 14; remove this attribute then
 mod document;
+#[allow(dead_code)] // wired into Backend in Task 14; remove this attribute then
+mod file_kind;
 
 use backend::Backend;
 
