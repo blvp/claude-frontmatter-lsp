@@ -21,8 +21,19 @@ pub enum PositionContext {
     },
 }
 
+/// Walk `byte_idx` backward until it lands on a UTF-8 char boundary.
+/// Returns `byte_idx` if it is already on a boundary or 0 if no boundary is found.
+fn floor_char_boundary(text: &str, byte_idx: usize) -> usize {
+    let mut i = byte_idx.min(text.len());
+    while i > 0 && !text.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
 /// Compute the cursor's classification for the document `text` at byte offset `cursor`.
 pub fn classify(text: &str, cursor: usize) -> PositionContext {
+    let cursor = floor_char_boundary(text, cursor.min(text.len()));
     let parsed = match parse(text) {
         Some(p) => p,
         None => return body_variable_or_outside(text, cursor),
@@ -72,7 +83,8 @@ fn classify_blank_in_frontmatter(text: &str, cursor: usize, _parsed: &Parsed) ->
 }
 
 fn body_variable_or_outside(text: &str, cursor: usize) -> PositionContext {
-    let window_start = cursor.saturating_sub(32);
+    let raw = cursor.saturating_sub(32);
+    let window_start = floor_char_boundary(text, raw);
     let window = &text[window_start..cursor];
     if let Some(rel) = window.rfind('$') {
         let abs = window_start + rel;
@@ -168,5 +180,36 @@ mod tests {
             PositionContext::BodyVariable { partial, .. } => assert_eq!(partial, "{CLAUDE_S"),
             other => panic!("expected BodyVariable, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn body_variable_after_emoji_in_body() {
+        // 😀 is 4 UTF-8 bytes. Place a $VAR after some emoji in the body to
+        // confirm the 32-byte backward scan handles char boundaries correctly.
+        let text = "---\nname: foo\n---\n😀😀😀😀😀 $ARG";
+        // Cursor at the end of the document.
+        let ctx = classify(text, text.len());
+        match ctx {
+            PositionContext::BodyVariable { partial, .. } => assert_eq!(partial, "ARG"),
+            other => panic!("expected BodyVariable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cursor_clamped_when_out_of_bounds() {
+        // Cursor beyond text.len() should be clamped, not panic.
+        let text = "---\nname: foo\n---\n";
+        let ctx = classify(text, text.len() + 100);
+        // Whatever the result, it must not panic. Asserting it's outside body or no body var.
+        assert_eq!(ctx, PositionContext::OutsideFrontmatter);
+    }
+
+    #[test]
+    fn cursor_mid_codepoint_clamps_to_boundary() {
+        // Body contains a 4-byte emoji at bytes 18..22. A "mid-codepoint" cursor
+        // like 19 (inside 😀) must be clamped down to 18 before slicing.
+        let text = "---\nname: foo\n---\n😀ARG";
+        // Should not panic.
+        let _ = classify(text, 19);
     }
 }
