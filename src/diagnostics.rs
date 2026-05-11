@@ -5,9 +5,14 @@ use crate::schema::{self, FieldDef, Required, Schema, ValueKind};
 use ropey::Rope;
 use std::collections::HashSet;
 use std::ops::Range;
+use std::path::Path;
 use tower_lsp::lsp_types::*;
 
-pub async fn validate_document(uri: &Url, documents: &DocumentStore) -> Vec<Diagnostic> {
+pub async fn validate_document(
+    uri: &Url,
+    documents: &DocumentStore,
+    workspace: &crate::workspace::WorkspaceIndex,
+) -> Vec<Diagnostic> {
     let Some(kind) = file_kind::detect(uri) else {
         return vec![];
     };
@@ -18,10 +23,23 @@ pub async fn validate_document(uri: &Url, documents: &DocumentStore) -> Vec<Diag
         return vec![];
     };
     let schema = schema::for_kind(kind);
-    validate(&text, &rope, schema)
+    let root = crate::workspace::find_workspace_root(uri);
+    validate_inner(&text, &rope, schema, Some(workspace), root.as_deref())
 }
 
+/// Public interface for tests: no workspace cross-ref checking.
+#[cfg(test)]
 pub fn validate(text: &str, rope: &Rope, schema: Schema) -> Vec<Diagnostic> {
+    validate_inner(text, rope, schema, None, None)
+}
+
+fn validate_inner(
+    text: &str,
+    rope: &Rope,
+    schema: Schema,
+    workspace: Option<&crate::workspace::WorkspaceIndex>,
+    root: Option<&Path>,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let Some(parsed) = parse(text) else {
         // No frontmatter at all — that's not an error.
@@ -109,6 +127,28 @@ pub fn validate(text: &str, rope: &Rope, schema: Schema) -> Vec<Diagnostic> {
                 ),
                 ..Default::default()
             });
+        }
+    }
+
+    // 6. Cross-ref: warn on unresolved `agent:` field in skill files.
+    if schema.name == "skill" {
+        if let (Some(ws), Some(root)) = (workspace, root) {
+            let _ = ws.ensure_indexed(root);
+            let indexed = ws.subagents(root);
+            let builtins = crate::schema::agent::BUILTIN_AGENTS;
+            if let Some(agent_field) = parsed.fields.iter().find(|f| f.name == "agent") {
+                if let Some(name) = agent_field.value.data.as_str() {
+                    let known_agent = builtins.contains(&name) || indexed.iter().any(|s| s == name);
+                    if !known_agent {
+                        out.push(diagnostic(
+                            rope,
+                            agent_field.value_span.clone(),
+                            DiagnosticSeverity::WARNING,
+                            format!("Unknown subagent `{name}`"),
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -345,6 +385,44 @@ mod tests {
                 .filter(|d| d.message.contains("YAML parse error"))
                 .count(),
             1
+        );
+    }
+
+    /// Helper for the cross-ref test: runs the full validation pipeline (including workspace
+    /// cross-ref check) against a known root directory.
+    fn validate_with_workspace(
+        text: &str,
+        rope: &Rope,
+        schema: Schema,
+        ws: &crate::workspace::WorkspaceIndex,
+        root: &std::path::Path,
+    ) -> Vec<Diagnostic> {
+        validate_inner(text, rope, schema, Some(ws), Some(root))
+    }
+
+    #[test]
+    fn unknown_agent_reference_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let agents = dir.path().join(".claude/agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("known.md"),
+            "---\nname: known\ndescription: x\n---\n",
+        )
+        .unwrap();
+
+        let ws = crate::workspace::WorkspaceIndex::new();
+        ws.ensure_indexed(dir.path()).unwrap();
+
+        let text = "---\nname: s\ndescription: d\nagent: missing\n---\n";
+        let rope = Rope::from_str(text);
+        let diags =
+            validate_with_workspace(text, &rope, crate::schema::skill::SCHEMA, &ws, dir.path());
+
+        assert!(
+            diags.iter().any(|d| d.message.contains("missing")
+                && d.severity == Some(DiagnosticSeverity::WARNING)),
+            "expected warning for unknown subagent, got: {diags:?}"
         );
     }
 }

@@ -1,6 +1,7 @@
 use crate::diagnostics::validate_document;
 use crate::document::DocumentStore;
 use crate::hover::handle_hover;
+use crate::workspace::{find_workspace_root, WorkspaceIndex};
 use dashmap::DashMap;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
@@ -14,6 +15,7 @@ const DEBOUNCE_MS: u64 = 300;
 pub struct Backend {
     client: Client,
     documents: Arc<DocumentStore>,
+    workspace: Arc<WorkspaceIndex>,
     pending_diagnostics: Arc<DashMap<Url, JoinHandle<()>>>,
 }
 
@@ -22,7 +24,17 @@ impl Backend {
         Self {
             client,
             documents: Arc::new(DocumentStore::new()),
+            workspace: Arc::new(WorkspaceIndex::new()),
             pending_diagnostics: Arc::new(DashMap::new()),
+        }
+    }
+
+    fn ensure_workspace_indexed(&self, uri: &Url) {
+        if let Some(root) = find_workspace_root(uri) {
+            let ws = self.workspace.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = ws.ensure_indexed(&root);
+            });
         }
     }
 
@@ -32,12 +44,13 @@ impl Backend {
         }
         let client = self.client.clone();
         let documents = self.documents.clone();
+        let workspace = self.workspace.clone();
         let pending = self.pending_diagnostics.clone();
         let task_uri = uri.clone();
 
         let handle = tokio::spawn(async move {
             tokio::time::sleep(tokio::time::Duration::from_millis(DEBOUNCE_MS)).await;
-            let diags = validate_document(&task_uri, &documents).await;
+            let diags = validate_document(&task_uri, &documents, &workspace).await;
             client
                 .publish_diagnostics(task_uri.clone(), diags, None)
                 .await;
@@ -87,6 +100,7 @@ impl LanguageServer for Backend {
             params.text_document.version,
             params.text_document.text,
         );
+        self.ensure_workspace_indexed(&uri);
         self.schedule_diagnostics(uri);
     }
 
@@ -122,6 +136,6 @@ impl LanguageServer for Backend {
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
-        Ok(crate::completion::handle_completion(&self.documents, params).await)
+        Ok(crate::completion::handle_completion(&self.documents, &self.workspace, params).await)
     }
 }

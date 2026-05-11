@@ -11,6 +11,7 @@ mod frontmatter;
 mod hover;
 mod position;
 mod schema;
+mod workspace;
 
 use backend::Backend;
 

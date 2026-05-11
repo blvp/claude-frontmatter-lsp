@@ -7,6 +7,7 @@ use tower_lsp::lsp_types::*;
 
 pub async fn handle_completion(
     documents: &DocumentStore,
+    workspace: &crate::workspace::WorkspaceIndex,
     params: CompletionParams,
 ) -> Option<CompletionResponse> {
     let uri = &params.text_document_position.text_document.uri;
@@ -22,7 +23,9 @@ pub async fn handle_completion(
 
     let items: Vec<CompletionItem> = match ctx {
         PositionContext::FrontmatterKey { partial, .. } => key_items(schema, &text, &partial),
-        PositionContext::FrontmatterValue { field, .. } => value_items(schema, &field, &text),
+        PositionContext::FrontmatterValue { field, .. } => {
+            value_items(schema, &field, &text, uri, workspace)
+        }
         PositionContext::BodyVariable { partial, .. } => body_var_items(schema, &text, &partial),
         PositionContext::OutsideFrontmatter => return None,
     };
@@ -67,7 +70,13 @@ fn key_item(f: &FieldDef) -> CompletionItem {
     }
 }
 
-fn value_items(schema: schema::Schema, field: &str, _text: &str) -> Vec<CompletionItem> {
+fn value_items(
+    schema: schema::Schema,
+    field: &str,
+    _text: &str,
+    uri: &Url,
+    workspace: &crate::workspace::WorkspaceIndex,
+) -> Vec<CompletionItem> {
     let Some(f) = schema.field(field) else {
         return vec![];
     };
@@ -104,15 +113,45 @@ fn value_items(schema: schema::Schema, field: &str, _text: &str) -> Vec<Completi
                 ..Default::default()
             }))
             .collect(),
-        ValueKind::AgentRef => agent::BUILTIN_AGENTS
-            .iter()
-            .map(|name| CompletionItem {
-                label: (*name).into(),
-                kind: Some(CompletionItemKind::CLASS),
-                insert_text: Some((*name).into()),
-                ..Default::default()
-            })
-            .collect(),
+        ValueKind::AgentRef => {
+            let mut names: Vec<String> = agent::BUILTIN_AGENTS
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            if let Some(root) = crate::workspace::find_workspace_root(uri) {
+                let _ = workspace.ensure_indexed(&root);
+                names.extend(workspace.subagents(&root));
+            }
+            names.sort();
+            names.dedup();
+            names
+                .into_iter()
+                .map(|n| CompletionItem {
+                    label: n.clone(),
+                    kind: Some(CompletionItemKind::CLASS),
+                    insert_text: Some(n),
+                    ..Default::default()
+                })
+                .collect()
+        }
+        ValueKind::SkillRefList => {
+            let mut names: Vec<String> = Vec::new();
+            if let Some(root) = crate::workspace::find_workspace_root(uri) {
+                let _ = workspace.ensure_indexed(&root);
+                names.extend(workspace.skills(&root));
+            }
+            names.sort();
+            names.dedup();
+            names
+                .into_iter()
+                .map(|n| CompletionItem {
+                    label: n.clone(),
+                    kind: Some(CompletionItemKind::MODULE),
+                    insert_text: Some(n),
+                    ..Default::default()
+                })
+                .collect()
+        }
         _ => vec![],
     }
 }
@@ -226,6 +265,17 @@ mod tests {
     use super::*;
     use crate::schema::skill;
 
+    /// Helper: call value_items with a dummy URI and empty workspace index.
+    fn value_items_test(
+        schema: crate::schema::Schema,
+        field: &str,
+        text: &str,
+    ) -> Vec<CompletionItem> {
+        let uri = Url::parse("file:///tmp/test.md").unwrap();
+        let ws = crate::workspace::WorkspaceIndex::new();
+        value_items(schema, field, text, &uri, &ws)
+    }
+
     #[test]
     fn key_items_filter_by_partial() {
         let items = key_items(skill::SCHEMA, "---\n---\n", "us");
@@ -242,7 +292,7 @@ mod tests {
 
     #[test]
     fn enum_value_completion() {
-        let items = value_items(skill::SCHEMA, "effort", "---\n---\n");
+        let items = value_items_test(skill::SCHEMA, "effort", "---\n---\n");
         let names: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
         assert!(names.contains(&"low"));
         assert!(names.contains(&"max"));
@@ -250,7 +300,7 @@ mod tests {
 
     #[test]
     fn enum_or_pattern_value_includes_snippet() {
-        let items = value_items(skill::SCHEMA, "model", "---\n---\n");
+        let items = value_items_test(skill::SCHEMA, "model", "---\n---\n");
         assert!(items.iter().any(|i| i.label.contains("claude-")));
         assert!(items.iter().any(|i| i.label == "sonnet"));
     }
