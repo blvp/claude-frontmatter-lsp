@@ -1,0 +1,197 @@
+# claude-frontmatter-lsp — CLAUDE.md
+
+## Project Status
+
+**v0.1.0 — pre-release, feature-complete, pending distribution.**
+Rust LSP server binary only. No Lua plugin — users wire it up via Neovim's native `vim.lsp.config`.
+All 23 planned implementation tasks complete. 82 tests pass (unit + LSP harness integration).
+
+### Distribution To-Do
+
+| # | Task | Status |
+|---|------|--------|
+| 19 | README, CHANGELOG, CLAUDE.md | ✅ done |
+| 20 | GitHub Actions CI workflow (fmt + clippy + test, ubuntu + macos) | ⬜ |
+| 21 | GitHub Actions release workflow (5-target cross-compile + GitHub Release) | ⬜ |
+| 22 | Create `blvp/homebrew-tap` repo + `Formula/claude-frontmatter-lsp.rb` | ⬜ |
+| 23 | Tag `v0.1.0` and push — triggers release workflow | ⬜ |
+
+---
+
+## Project Overview
+
+A Rust LSP server binary (`claude-frontmatter-lsp`). Identifies opened Markdown files by URI path
+shape (skill / subagent / slash-command / output-style) and provides schema-driven diagnostics,
+hover, and completion for the YAML frontmatter block and body substitution variables.
+
+See `README.md` for user-facing documentation.
+
+---
+
+## Repository Layout
+
+```
+Cargo.toml               Rust workspace (single binary: claude-frontmatter-lsp)
+Makefile                 build / install / test / lint / fmt-check / ci targets
+rust-toolchain.toml      pinned toolchain
+src/
+  main.rs                Tokio entry point; stdio LSP transport
+  backend.rs             LanguageServer trait — dispatches all LSP methods
+  config.rs              ServerConfig parsed from initializationOptions
+  document.rs            DocumentStore: DashMap<Url, DocumentState> + ropey rope
+  file_kind.rs           detect Skill | Subagent | SlashCommand | OutputStyle from URI
+  frontmatter.rs         locate the YAML block in a markdown rope; saphyr parse → spans
+  position.rs            PositionContext { FrontmatterKey | FrontmatterValue | BodyVariable | Outside }
+  hover.rs               hover() — looks up FieldDef → markdown blob
+  completion.rs          completion() — key/enum/cross-ref/body-var dispatch
+  diagnostics.rs         validate against schema; debounced 300 ms
+  workspace.rs           indexes .claude/{agents,skills,commands} for cross-refs
+  schema/
+    mod.rs               pub structs: Schema, FieldDef, ValueKind
+    skill.rs             skill schema instance (+ slash-command alias)
+    agent.rs             subagent schema instance
+    output_style.rs      output-style schema instance
+    body_vars.rs         built-in substitution variables
+    tools.rs             known tool names + parameterized snippets
+tests/
+  fixtures/
+    skills/              good/SKILL.md, bad-enum/SKILL.md, unknown-field/SKILL.md
+    agents/              good.md, missing-name.md, bad-color.md
+    commands/            good.md
+    output-styles/       good.md
+    body/                with-vars.md
+  lsp_harness.rs         integration tests via real LSP traffic
+docs/
+  superpowers/specs/     design docs
+  plans/                 implementation plans
+```
+
+---
+
+## Architecture
+
+```
+Neovim (client)
+    │  stdio JSON-RPC
+    ▼
+backend.rs  (tower-lsp LanguageServer trait)
+    ├── did_open / did_change / did_close  →  document.rs (DocumentStore)
+    │                                         └── frontmatter.rs (locate + parse)
+    ├── hover                              →  position.rs → schema/* → hover.rs
+    ├── completion                         →  position.rs → schema/* → completion.rs
+    │                                         (cross-refs consult workspace.rs)
+    └── diagnostics (debounced 300 ms)     →  diagnostics.rs (schema validate)
+                                              (cross-refs consult workspace.rs)
+
+workspace/didChangeWatchedFiles  →  workspace.rs.refresh()
+```
+
+**Critical paths:**
+
+- `frontmatter.rs` — locating the leading `---\n…\n---\n` block in the markdown source and
+  returning a span. Handles: no frontmatter, unterminated blocks, trailing whitespace before `---`.
+
+- `position.rs` — mapping LSP UTF-16 `Position` → byte offset → which frontmatter node (or body
+  variable) the cursor lands on. Uses spans from saphyr; body-variable case is a regex scan around
+  the cursor position.
+
+- `workspace.rs` — keeping the cross-reference index consistent without blocking requests. Lazy
+  initialization on first request per workspace folder; updated via `workspace/didChangeWatchedFiles`.
+
+---
+
+## Build & Common Commands
+
+```sh
+make build        # cargo build --release
+make build-debug  # cargo build (debug binary — required for integration tests)
+make install      # installs target/release/claude-frontmatter-lsp → ~/.local/bin/
+make test         # cargo test (unit + integration)
+make lint         # cargo clippy --all-targets -- -D warnings
+make fmt-check    # cargo fmt --check
+make ci           # fmt-check + lint + test + build
+make clean        # cargo clean
+```
+
+Single test invocations:
+
+```sh
+# Unit tests by module
+cargo test config::tests
+cargo test frontmatter::tests
+cargo test position::tests
+
+# Full LSP harness (integration)
+cargo test --test lsp_harness
+
+# Single harness test with output
+cargo test --test lsp_harness diagnostics_good_skill_is_empty -- --nocapture
+```
+
+---
+
+## Neovim Setup (for manual testing)
+
+```lua
+vim.lsp.config["claude-frontmatter-lsp"] = {
+  cmd          = { "/path/to/target/debug/claude-frontmatter-lsp" },
+  filetypes    = { "markdown" },
+  root_markers = { ".claude", ".git" },
+  single_file_support = true,
+}
+vim.lsp.enable("claude-frontmatter-lsp")
+```
+
+Debug tracing: `RUST_LOG=claude_frontmatter_lsp=debug nvim myfile.md`
+
+---
+
+## Configuration Reference (initializationOptions)
+
+> **v0.1.0:** All values below are hardcoded defaults. The keys are not yet read from
+> `initializationOptions`; config plumbing is deferred to a v0.1.x patch.
+
+| Key | Type | Default | Notes |
+|-----|------|---------|-------|
+| `diagnostics.debounce_ms` | u64 | 300 | Diagnostic publish debounce in milliseconds |
+| `diagnostics.enabled` | bool | true | Off-switch for diagnostics |
+| `crossref.personal_scope` | bool | true | Index `~/.claude/{agents,skills,commands}/` at startup |
+| `crossref.extra_dirs` | string[] | `[]` | Additional roots to index |
+| `body_vars.enabled` | bool | true | Disable body-variable completion |
+
+---
+
+## Implementation Notes
+
+- `saphyr`'s `Marker::index()` returns **char indices**, not byte indices.
+  `frontmatter::char_to_byte` converts using the rope's char-to-byte API.
+
+- LSP positions use **UTF-16 columns**. `document::byte_to_lsp_pos` and
+  `document::lsp_pos_to_char_idx` handle the ropey-char ↔ UTF-16 unit conversion.
+
+- `position::classify` clamps the cursor to a char boundary before indexing into saphyr spans to
+  avoid panics on out-of-bounds or mid-codepoint inputs.
+
+- Diagnostics are debounced 300 ms via `DashMap<Url, JoinHandle<()>>` — abort + respawn on each
+  `did_change`, so only the final edit in a burst triggers validation.
+
+- `WorkspaceIndex` is lazily populated; the workspace root is determined as the nearest ancestor
+  directory that contains a `.claude/` subdirectory (or `.git/` as fallback).
+
+- `Schema::field()` does a linear scan over the field list. This is intentional — field lists are
+  ~16 entries; a hash map would be premature optimization and harder to read.
+
+---
+
+## Known TODOs
+
+Items deliberately deferred post-v0.1:
+
+| File | Item |
+|------|------|
+| `backend.rs` | Go-to-definition for `agent:` / `skills:` values |
+| `backend.rs` | Code action: "fix this enum value" (closest match) |
+| `backend.rs` | Code action: "remove unknown field" |
+| `schema/agent.rs` | Validate `hooks:` nested object beyond hover docs on the key |
+| `file_kind.rs` | JSON config files (`settings.json`, `plugin.json`, `.mcp.json`) |
+| `workspace.rs` | Disk-persisted cross-reference cache across server restarts |
