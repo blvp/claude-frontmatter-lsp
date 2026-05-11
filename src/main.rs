@@ -2,6 +2,7 @@ use tower_lsp::{LspService, Server};
 use tracing_subscriber::{fmt, EnvFilter};
 
 mod backend;
+mod config;
 
 use backend::Backend;
 
