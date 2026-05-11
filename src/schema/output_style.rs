@@ -31,7 +31,10 @@ mod tests {
 
     #[test]
     fn has_name_and_description() {
-        assert!(SCHEMA.field("name").is_some());
-        assert!(SCHEMA.field("description").is_some());
+        assert_eq!(SCHEMA.field("name").unwrap().required, Required::Yes);
+        assert_eq!(
+            SCHEMA.field("description").unwrap().required,
+            Required::Recommended
+        );
     }
 }

@@ -27,7 +27,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn list_is_unique_and_sorted_within_groups() {
+    fn list_is_unique() {
         let mut seen = std::collections::HashSet::new();
         for t in KNOWN_TOOLS {
             assert!(seen.insert(*t), "duplicate tool name: {t}");

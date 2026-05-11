@@ -11,6 +11,9 @@ pub const BUILTIN: &[BodyVarDef] = &[
         matcher: "ARGUMENTS[",
         description_md: "Access a specific argument by 0-based index, e.g. `$ARGUMENTS[0]` for the first argument.",
     },
+    // The `matcher` value "0" is a sentinel: completion handlers treat it as
+    // "match any single ASCII digit" (so $0, $1, $2 … all map to this entry).
+    // See src/completion.rs (Task 15).
     BodyVarDef {
         name: "$N",
         matcher: "0",
