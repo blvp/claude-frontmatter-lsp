@@ -10,6 +10,8 @@ mod document;
 mod file_kind;
 #[allow(dead_code)] // wired into diagnostics/completion in later tasks; remove this attribute then
 mod frontmatter;
+#[allow(dead_code)] // wired into hover/completion/diagnostics in later tasks
+mod schema;
 
 use backend::Backend;
 
