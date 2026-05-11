@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-05-11
+
 ### Added
 - LSP server for Claude Code skill, subagent, slash-command, and output-style files.
 - Frontmatter completion for keys, enum values, tool names, subagent names.
