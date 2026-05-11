@@ -26,8 +26,7 @@ const DIAG_TIMEOUT_SECS: u64 = 3; // 300 ms debounce + slack
 struct LspClient {
     stdin: Mutex<tokio::process::ChildStdin>,
     next_id: Arc<AtomicI64>,
-    pending_tx:
-        Arc<Mutex<std::collections::HashMap<i64, tokio::sync::oneshot::Sender<Value>>>>,
+    pending_tx: Arc<Mutex<std::collections::HashMap<i64, tokio::sync::oneshot::Sender<Value>>>>,
     notifications: Arc<Mutex<VecDeque<Value>>>,
     _child: Child,
 }
@@ -47,8 +46,7 @@ impl LspClient {
         let pending_tx: Arc<
             Mutex<std::collections::HashMap<i64, tokio::sync::oneshot::Sender<Value>>>,
         > = Arc::new(Mutex::new(std::collections::HashMap::new()));
-        let notifications: Arc<Mutex<VecDeque<Value>>> =
-            Arc::new(Mutex::new(VecDeque::new()));
+        let notifications: Arc<Mutex<VecDeque<Value>>> = Arc::new(Mutex::new(VecDeque::new()));
 
         // Background reader task: Content-Length framing → route to pending or notifications.
         let pending_tx_bg = pending_tx.clone();
@@ -328,9 +326,12 @@ async fn diagnostics_bad_enum_reports_effort() {
         .await
         .expect("timed out waiting for diagnostics");
 
-    let effort_diag = diags
-        .iter()
-        .find(|d| d["message"].as_str().map(|m| m.contains("effort")).unwrap_or(false));
+    let effort_diag = diags.iter().find(|d| {
+        d["message"]
+            .as_str()
+            .map(|m| m.contains("effort"))
+            .unwrap_or(false)
+    });
 
     assert!(
         effort_diag.is_some(),
