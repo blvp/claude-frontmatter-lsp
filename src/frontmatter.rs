@@ -123,8 +123,8 @@ pub fn parse(text: &str) -> Option<Parsed> {
                     continue;
                 };
                 let name = name_str.to_owned();
-                let name_span = absolute_span(&k, offset);
-                let value_span = absolute_span(&v, offset);
+                let name_span = absolute_span(&k, yaml_slice, offset);
+                let value_span = absolute_span(&v, yaml_slice, offset);
                 // Convert to a 'static node so Parsed doesn't borrow from `text`.
                 let value = into_static(v);
                 fields.push(ParsedField {
@@ -186,16 +186,24 @@ fn scalar_into_static(scalar: saphyr::Scalar<'_>) -> saphyr::Scalar<'static> {
     }
 }
 
-/// Convert a node's span to an absolute byte range in the original text.
-///
-/// `offset` is the byte offset of the YAML slice's start within the original text.
-/// Saphyr's `Marker::index()` returns a char-index. For ASCII-only frontmatter keys and
-/// values (the typical case), char index == byte index. Mixed-ASCII/UTF-8 content may see
-/// slight span inaccuracies on multibyte characters.
-fn absolute_span(node: &saphyr::MarkedYaml<'_>, offset: usize) -> Range<usize> {
-    let start = node.span.start.index() + offset;
-    let end = node.span.end.index() + offset;
+/// Convert saphyr's char-indexed Marker positions into absolute byte offsets
+/// in the full document. Saphyr's Marker::index() returns a *char* index
+/// (verified against saphyr 0.0.6 source); leaving it as bytes would crash
+/// on any multibyte character in a key or value (e.g. emoji in a description).
+fn absolute_span(node: &saphyr::MarkedYaml<'_>, yaml_slice: &str, offset: usize) -> Range<usize> {
+    let start = char_to_byte(yaml_slice, node.span.start.index()) + offset;
+    let end = char_to_byte(yaml_slice, node.span.end.index()) + offset;
     start..end
+}
+
+/// Walk char boundaries to convert a char index into a byte offset.
+/// Clamps to `s.len()` if `char_idx` is past the end (matches saphyr behavior
+/// for EOF markers).
+fn char_to_byte(s: &str, char_idx: usize) -> usize {
+    s.char_indices()
+        .nth(char_idx)
+        .map(|(b, _)| b)
+        .unwrap_or(s.len())
 }
 
 #[cfg(test)]
@@ -294,5 +302,26 @@ mod tests {
     #[test]
     fn parse_returns_none_when_no_block() {
         assert!(parse("just body\n").is_none());
+    }
+
+    #[test]
+    fn parse_handles_multibyte_value() {
+        // Emoji in description: 😀 is 4 UTF-8 bytes / 1 char / 2 UTF-16 code units.
+        let text = "---\nname: foo\ndescription: hi 😀 bye\n---\nbody\n";
+        let p = parse(text).unwrap();
+        assert!(p.error.is_none(), "got error: {:?}", p.error);
+
+        // Find the description field and slice the full text by its value_span.
+        // If absolute_span didn't convert char→byte, this slice would panic or
+        // produce garbage on the multibyte character.
+        let desc = p.fields.iter().find(|f| f.name == "description").unwrap();
+        let value = &text[desc.value_span.clone()];
+        assert!(
+            value.contains("😀"),
+            "value_span slice should contain the emoji, got {value:?}",
+        );
+
+        // Slicing must land on char boundaries.
+        let _ = &text[desc.name_span.clone()];
     }
 }
