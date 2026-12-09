@@ -279,7 +279,6 @@ async fn utf16_incremental_edit_on_line_with_emoji() {
 /// KNOWN BUG on v0.1.0: `document::lsp_pos_to_char_idx` walks over the `\n`
 /// onto the next line. Fixed by PR #3 — drop `should_panic` when it lands.
 #[tokio::test]
-#[should_panic(expected = "KNOWN BUG")]
 async fn column_past_line_end_clamps() {
     let (client, _) = LspClient::start(None).await;
     let uri = "file:///tmp/e2e-utf16/skills/c/SKILL.md";
@@ -338,7 +337,6 @@ async fn crlf_line_endings() {
 /// KNOWN BUG on v0.1.0: ropey's default `unicode_lines` feature splits on
 /// them. Fixed by PR #3 (ropey `cr_lines` only) — drop `should_panic` then.
 #[tokio::test]
-#[should_panic(expected = "KNOWN BUG")]
 async fn unicode_line_separators_do_not_shift_lines() {
     let (client, _) = LspClient::start(None).await;
     let uri = "file:///tmp/e2e-eol/skills/ls/SKILL.md";
