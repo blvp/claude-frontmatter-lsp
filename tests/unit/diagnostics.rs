@@ -1,7 +1,6 @@
-use claude_frontmatter_lsp::diagnostics::{validate, validate_inner};
+use claude_frontmatter_lsp::diagnostics::validate;
 use claude_frontmatter_lsp::schema::skill;
 use claude_frontmatter_lsp::schema::Schema;
-use claude_frontmatter_lsp::workspace::WorkspaceIndex;
 use ropey::Rope;
 use tower_lsp::lsp_types::{Diagnostic, DiagnosticSeverity};
 
@@ -101,51 +100,6 @@ fn yaml_parse_error_single_diagnostic() {
             .filter(|d| d.message.contains("YAML parse error"))
             .count(),
         1
-    );
-}
-
-/// Helper for the cross-ref test: runs the full validation pipeline (including workspace
-/// cross-ref check) against a known root directory.
-fn validate_with_workspace(
-    text: &str,
-    rope: &Rope,
-    schema: Schema,
-    ws: &WorkspaceIndex,
-    root: &std::path::Path,
-) -> Vec<Diagnostic> {
-    validate_inner(text, rope, schema, Some(ws), Some(root))
-}
-
-#[test]
-fn unknown_agent_reference_warns() {
-    let dir = tempfile::tempdir().unwrap();
-    let agents = dir.path().join(".claude/agents");
-    std::fs::create_dir_all(&agents).unwrap();
-    std::fs::write(
-        agents.join("known.md"),
-        "---\nname: known\ndescription: x\n---\n",
-    )
-    .unwrap();
-
-    let ws = WorkspaceIndex::new();
-    ws.ensure_indexed(dir.path()).unwrap();
-
-    let text = "---\nname: s\ndescription: d\nagent: missing\n---\n";
-    let rope = Rope::from_str(text);
-    let diags = validate_with_workspace(
-        text,
-        &rope,
-        claude_frontmatter_lsp::schema::skill::SCHEMA,
-        &ws,
-        dir.path(),
-    );
-
-    assert!(
-        diags
-            .iter()
-            .any(|d| d.message.contains("missing")
-                && d.severity == Some(DiagnosticSeverity::WARNING)),
-        "expected warning for unknown subagent, got: {diags:?}"
     );
 }
 
@@ -312,25 +266,4 @@ fn metadata_must_be_map() {
         .any(|d| d.message.contains("`metadata` must be a YAML map")));
     let diags = run("---\ndescription: d\nmetadata:\n  version: \"1.0\"\n---\n");
     assert!(diags.is_empty(), "{diags:?}");
-}
-
-#[test]
-fn builtin_agents_resolve_without_workspace_file() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join(".claude/agents")).unwrap();
-    let ws = WorkspaceIndex::new();
-    for a in [
-        "claude",
-        "statusline-setup",
-        "claude-code-guide",
-        "web-fetch",
-    ] {
-        let text = format!("---\ndescription: d\ncontext: fork\nagent: {a}\n---\n");
-        let rope = Rope::from_str(&text);
-        let diags = validate_inner(&text, &rope, skill::SCHEMA, Some(&ws), Some(dir.path()));
-        assert!(
-            !diags.iter().any(|d| d.message.contains("Unknown subagent")),
-            "{a}"
-        );
-    }
 }

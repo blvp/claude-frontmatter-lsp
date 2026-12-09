@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Workspace graph rules across `.claude/` files, published for every file (#8): unresolved references (CFL101–CFL111: `skills:`, `agent:`, `Skill(x)`/`Agent(x)`, `mcp__` servers, duplicate names, shadowed commands, built-in overrides, non-preloadable skills, the 32-preload limit) and capability mismatches (CFL201–CFL206: tool gaps between a skill's `allowed-tools` and its agent, `disallowedTools` cancellations, `permissionMode` conflicts, background-fork tool gaps). The repo is the source of truth; nothing outside it is indexed.
+- Quick fixes as code actions: did-you-mean, add missing tools to `tools:`, add `context: fork`, add `background: false` (#8).
+- `initializationOptions` / `didChangeConfiguration`: `rules` (per-rule severity or `off`) and `diagnostics_mode: "pull"` for `textDocument/diagnostic` + `workspace/diagnostic` (#8).
+- claude.ai connectors are declared per agent with `mcpServers: ["claude.ai <Name>"]` (#8).
+
+### Changed
+- The `agent:` cross-ref check is now rule CFL102; agents are scanned recursively; watched files also cover commands, `.mcp.json` and `.claude/settings.json` (#8).
+
 ## [0.2.0] - 2026-12-09
 
 ### Changed

@@ -10,6 +10,8 @@ mod document;
 mod file_kind;
 #[path = "unit/frontmatter.rs"]
 mod frontmatter;
+#[path = "unit/graph.rs"]
+mod graph;
 #[path = "unit/hover.rs"]
 mod hover;
 #[path = "unit/position.rs"]
