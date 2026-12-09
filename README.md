@@ -97,10 +97,10 @@ vim.lsp.enable("claude-frontmatter-lsp")
 
 ## Configuration (`initializationOptions`)
 
-> **v0.1.0 status:** These options are documented as the intended configuration surface. In the
+> **v0.2.0 status:** These options are documented as the intended configuration surface. In the
 > current release the server hardcodes all defaults (300 ms debounce, diagnostics enabled,
 > personal-scope indexing on). None of the keys below are read from `initializationOptions` yet;
-> they will be wired through in a v0.1.x patch.
+> they will be wired through in a later release.
 
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|
