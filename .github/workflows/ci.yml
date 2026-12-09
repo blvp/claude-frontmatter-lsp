@@ -26,7 +26,12 @@ jobs:
         run: cargo fmt --check
       - name: clippy
         run: cargo clippy --all-targets -- -D warnings
-      - name: test
+      - name: unit tests
+        run: cargo test --lib --test unit
+      - name: e2e tests (server over stdio JSON-RPC)
+        timeout-minutes: 10
+        run: cargo test --test e2e --test lsp_harness -- --nocapture
+      - name: all remaining tests (doc tests, new test targets)
         run: cargo test
       - name: build (release)
         run: cargo build --release

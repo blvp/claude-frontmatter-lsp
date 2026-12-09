@@ -12,10 +12,9 @@ use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
-const BINARY: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/target/debug/claude-frontmatter-lsp"
-);
+// Cargo builds the bin for integration tests and exposes its path; a
+// hardcoded `target/debug` breaks under `CARGO_TARGET_DIR` or `--release`.
+const BINARY: &str = env!("CARGO_BIN_EXE_claude-frontmatter-lsp");
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 const DIAG_TIMEOUT_SECS: u64 = 3; // 300 ms debounce + slack
 
