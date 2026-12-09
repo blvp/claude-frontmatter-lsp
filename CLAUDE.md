@@ -60,7 +60,10 @@ tests/
     commands/            good.md
     output-styles/       good.md
     body/                with-vars.md
-  lsp_harness.rs         integration tests via real LSP traffic
+  lsp_harness.rs         integration tests via real LSP traffic (original smoke set)
+  e2e.rs                 editor-style JSON-RPC e2e: UTF-16, EOLs, debounce, cross-refs;
+                         `should_panic(expected = "KNOWN BUG")` = strict xfail
+  common/mod.rs          shared stdio JSON-RPC LspClient for e2e.rs
 docs/
   superpowers/specs/     design docs
   plans/                 implementation plans
@@ -107,6 +110,7 @@ make build        # cargo build --release
 make build-debug  # cargo build (debug binary — required for integration tests)
 make install      # installs target/release/claude-frontmatter-lsp → ~/.local/bin/
 make test         # cargo test (unit + integration)
+make test-e2e     # only the stdio JSON-RPC end-to-end suites
 make lint         # cargo clippy --all-targets -- -D warnings
 make fmt-check    # cargo fmt --check
 make ci           # fmt-check + lint + test + build
@@ -123,6 +127,7 @@ cargo test position::tests
 
 # Full LSP harness (integration)
 cargo test --test lsp_harness
+cargo test --test e2e
 
 # Single harness test with output
 cargo test --test lsp_harness diagnostics_good_skill_is_empty -- --nocapture
