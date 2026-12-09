@@ -17,12 +17,12 @@ fn no_diagnostics_on_minimal_valid_skill() {
 }
 
 #[test]
-fn unknown_field_reports_error() {
+fn unknown_field_reports_warning() {
     let diags = run("---\nfoo: 1\n---\n");
     assert!(diags
         .iter()
         .any(|d| d.message.contains("Unknown field `foo`")
-            && d.severity == Some(DiagnosticSeverity::ERROR)));
+            && d.severity == Some(DiagnosticSeverity::WARNING)));
 }
 
 #[test]
@@ -143,4 +143,71 @@ fn unknown_agent_reference_warns() {
                 && d.severity == Some(DiagnosticSeverity::WARNING)),
         "expected warning for unknown subagent, got: {diags:?}"
     );
+}
+
+fn run_schema(text: &str, schema: Schema) -> Vec<Diagnostic> {
+    let rope = Rope::from_str(text);
+    validate(text, &rope, schema)
+}
+
+#[test]
+fn model_accepts_documented_aliases_and_provider_ids() {
+    for m in [
+        "fable",
+        "opus[1m]",
+        "opusplan",
+        "best",
+        "us.anthropic.claude-sonnet-5-5-v1:0",
+    ] {
+        let diags = run(&format!("---\ndescription: b\nmodel: {m}\n---\n"));
+        assert!(
+            !diags.iter().any(|d| d.message.contains("model")),
+            "{m}: {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn model_unknown_string_is_warning_not_error() {
+    let diags = run("---\ndescription: b\nmodel: foobar\n---\n");
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("model") && d.severity == Some(DiagnosticSeverity::WARNING)));
+}
+
+#[test]
+fn skill_accepts_current_upstream_fields() {
+    let diags = run(
+        "---\ndescription: b\ndisallowed-tools: AskUserQuestion\nbackground: false\nlicense: MIT\ncompatibility: Claude Code\n---\n",
+    );
+    assert!(diags.is_empty(), "got {diags:?}");
+}
+
+#[test]
+fn agent_accepts_current_upstream_fields_and_non_slug_name() {
+    let diags = run_schema(
+        "---\nname: Reviewer_v2\ndescription: d\nmodel: fable\nautoCompactWindow: 120000\nomitClaudeMd: true\nexperimental:\n  cacheTtl: 1h\n---\n",
+        claude_frontmatter_lsp::schema::agent::SCHEMA,
+    );
+    assert!(diags.is_empty(), "got {diags:?}");
+}
+
+#[test]
+fn agent_name_rejects_colon() {
+    let diags = run_schema(
+        "---\nname: plugin:reviewer\ndescription: d\n---\n",
+        claude_frontmatter_lsp::schema::agent::SCHEMA,
+    );
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("`:`") && d.severity == Some(DiagnosticSeverity::ERROR)));
+}
+
+#[test]
+fn output_style_without_name_and_with_flags_is_clean() {
+    let diags = run_schema(
+        "---\ndescription: d\nkeep-coding-instructions: true\nforce-for-plugin: false\n---\n",
+        claude_frontmatter_lsp::schema::output_style::SCHEMA,
+    );
+    assert!(diags.is_empty(), "got {diags:?}");
 }

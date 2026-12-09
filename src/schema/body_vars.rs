@@ -34,4 +34,19 @@ pub const BUILTIN: &[BodyVarDef] = &[
         matcher: "{CLAUDE_SKILL_DIR}",
         description_md: "The directory containing the skill's `SKILL.md`. Use in bash injections to reference bundled scripts regardless of the user's cwd.",
     },
+    BodyVarDef {
+        name: "${CLAUDE_PROJECT_DIR}",
+        matcher: "{CLAUDE_PROJECT_DIR}",
+        description_md: "The project root directory (same path hooks receive).",
+    },
+    BodyVarDef {
+        name: "${CLAUDE_PLUGIN_ROOT}",
+        matcher: "{CLAUDE_PLUGIN_ROOT}",
+        description_md: "The plugin's installation directory. Substituted only in plugin skills.",
+    },
+    BodyVarDef {
+        name: "${CLAUDE_PLUGIN_DATA}",
+        matcher: "{CLAUDE_PLUGIN_DATA}",
+        description_md: "The plugin's persistent data directory. Substituted only in plugin skills.",
+    },
 ];

@@ -6,8 +6,11 @@ pub const FIELDS: &[FieldDef] = &[
     FieldDef {
         name: "name",
         required: Required::Yes,
-        value_kind: ValueKind::Slug { max_len: 64 },
-        description_md: "Unique identifier using lowercase letters and hyphens.",
+        value_kind: ValueKind::Name {
+            max_len: 256,
+            forbidden: &[':'],
+        },
+        description_md: "Unique identifier of at most 256 characters, such as `code-reviewer` or `reviewer-v2`. The filename doesn't have to match. Can't contain `:` (reserved for plugin-scoped identifiers like `my-plugin:reviewer`).",
         default: None,
     },
     FieldDef {
@@ -35,10 +38,10 @@ pub const FIELDS: &[FieldDef] = &[
         name: "model",
         required: Required::No,
         value_kind: ValueKind::EnumOrPattern {
-            variants: &["sonnet", "opus", "haiku", "inherit"],
-            pattern_label: "claude-* model ID",
+            variants: &["inherit", "fable", "opus", "sonnet", "haiku"],
+            pattern_label: "full model ID",
         },
-        description_md: "Model to use. Accepts `sonnet`, `opus`, `haiku`, a full `claude-*` model ID, or `inherit`. Defaults to `inherit`.",
+        description_md: "Model to use. Accepts `sonnet`, `opus`, `haiku`, `fable`, a full model ID, or `inherit`.",
         default: Some("inherit"),
     },
     FieldDef {
@@ -55,6 +58,13 @@ pub const FIELDS: &[FieldDef] = &[
         required: Required::No,
         value_kind: ValueKind::Int,
         description_md: "Maximum number of agentic turns before the subagent stops.",
+        default: None,
+    },
+    FieldDef {
+        name: "autoCompactWindow",
+        required: Required::No,
+        value_kind: ValueKind::Int,
+        description_md: "Lower the auto-compact window for this subagent to a token count of `100000` or more.",
         default: None,
     },
     FieldDef {
@@ -93,6 +103,13 @@ pub const FIELDS: &[FieldDef] = &[
         default: Some("false"),
     },
     FieldDef {
+        name: "omitClaudeMd",
+        required: Required::No,
+        value_kind: ValueKind::Bool,
+        description_md: "Set to `true` to start this subagent without the user, project, and local CLAUDE.md files in its initial context. Managed policy files still load.",
+        default: Some("false"),
+    },
+    FieldDef {
         name: "effort",
         required: Required::No,
         value_kind: ValueKind::Enum(&["low", "medium", "high", "xhigh", "max"]),
@@ -120,6 +137,13 @@ pub const FIELDS: &[FieldDef] = &[
         required: Required::No,
         value_kind: ValueKind::String,
         description_md: "Auto-submitted as the first user turn when this agent runs as the main session agent. Commands and skills are processed. Prepended to any user-provided prompt.",
+        default: None,
+    },
+    FieldDef {
+        name: "experimental",
+        required: Required::No,
+        value_kind: ValueKind::Object,
+        description_md: "Map of experimental options. `cacheTtl: 5m | 1h` chooses the prompt cache lifetime for this subagent's requests.",
         default: None,
     },
 ];

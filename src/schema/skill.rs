@@ -58,13 +58,23 @@ pub const FIELDS: &[FieldDef] = &[
         default: None,
     },
     FieldDef {
+        name: "disallowed-tools",
+        required: Required::No,
+        value_kind: ValueKind::ToolList,
+        description_md: "Tools removed from Claude's available pool while this skill is active. Accepts a space- or comma-separated string, or a YAML list.",
+        default: None,
+    },
+    FieldDef {
         name: "model",
         required: Required::No,
         value_kind: ValueKind::EnumOrPattern {
-            variants: &["sonnet", "opus", "haiku", "inherit"],
-            pattern_label: "claude-* model ID",
+            variants: &[
+                "inherit", "default", "best", "fable", "opus", "sonnet", "haiku", "opus[1m]",
+                "sonnet[1m]", "opusplan",
+            ],
+            pattern_label: "full model ID",
         },
-        description_md: "Model to use when this skill is active. Accepts `sonnet`, `opus`, `haiku`, a full `claude-*` model ID, or `inherit`.",
+        description_md: "Model to use when this skill is active. Accepts `/model` values (aliases such as `opus`, `sonnet`, `haiku`, `fable`, `opus[1m]`, `opusplan`, or a full model ID) or `inherit`. With `context: fork`, sets the forked subagent's model.",
         default: Some("inherit"),
     },
     FieldDef {
@@ -89,6 +99,13 @@ pub const FIELDS: &[FieldDef] = &[
         default: Some("general-purpose"),
     },
     FieldDef {
+        name: "background",
+        required: Required::No,
+        value_kind: ValueKind::Bool,
+        description_md: "Only applies with `context: fork`. Set to `false` to wait for the forked subagent's result in the invoking turn instead of running it in the background. Default: `true`.",
+        default: Some("true"),
+    },
+    FieldDef {
         name: "hooks",
         required: Required::No,
         value_kind: ValueKind::Object,
@@ -99,7 +116,7 @@ pub const FIELDS: &[FieldDef] = &[
         name: "paths",
         required: Required::No,
         value_kind: ValueKind::GlobList,
-        description_md: "Glob patterns that limit when this skill activates. When set, Claude loads the skill automatically only when working with matching files.",
+        description_md: "Glob patterns (comma-separated string or YAML list) that limit when this skill activates. When set, Claude loads the skill automatically only when working with matching files.",
         default: None,
     },
     FieldDef {
@@ -114,6 +131,20 @@ pub const FIELDS: &[FieldDef] = &[
         required: Required::No,
         value_kind: ValueKind::Free,
         description_md: "Free-form metadata. Plugin-defined; not validated by the LSP.",
+        default: None,
+    },
+    FieldDef {
+        name: "license",
+        required: Required::No,
+        value_kind: ValueKind::String,
+        description_md: "License covering the skill. Part of the Agent Skills spec; Claude Code accepts the field but doesn't act on it.",
+        default: None,
+    },
+    FieldDef {
+        name: "compatibility",
+        required: Required::No,
+        value_kind: ValueKind::String,
+        description_md: "Environment requirements (intended products, system prerequisites), per the Agent Skills spec. String of up to 500 characters. Claude Code accepts the field but doesn't act on it.",
         default: None,
     },
 ];

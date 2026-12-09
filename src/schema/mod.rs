@@ -26,6 +26,12 @@ pub enum ValueKind {
         #[allow(dead_code)] // used in Task 15+ (diagnostics)
         max_len: usize,
     },
+    /// Free-form identifier: non-empty, at most `max_len` chars, none of `forbidden`.
+    /// Used for subagent `name` (≤256 chars, no `:`), which is not slug-restricted.
+    Name {
+        max_len: usize,
+        forbidden: &'static [char],
+    },
     Enum(&'static [&'static str]),
     /// Enum members plus a regex pattern for free-form variants
     /// (e.g. `model` accepts the enum or any `claude-*` ID).

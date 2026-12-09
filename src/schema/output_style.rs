@@ -3,17 +3,31 @@ use super::{body_vars, BodyVarDef, FieldDef, Required, Schema, ValueKind};
 pub const FIELDS: &[FieldDef] = &[
     FieldDef {
         name: "name",
-        required: Required::Yes,
-        value_kind: ValueKind::Slug { max_len: 64 },
-        description_md: "Output-style name. Lowercase letters, numbers, and hyphens only.",
+        required: Required::No,
+        value_kind: ValueKind::String,
+        description_md: "Name of the output style, shown in the `/config` picker. Default: the file name.",
         default: None,
     },
     FieldDef {
         name: "description",
         required: Required::Recommended,
         value_kind: ValueKind::String,
-        description_md: "What the output style does and when to use it.",
+        description_md: "Description of the output style, shown in the `/config` picker.",
         default: None,
+    },
+    FieldDef {
+        name: "keep-coding-instructions",
+        required: Required::No,
+        value_kind: ValueKind::Bool,
+        description_md: "Set to `true` to keep Claude Code's built-in software engineering instructions alongside your style.",
+        default: Some("false"),
+    },
+    FieldDef {
+        name: "force-for-plugin",
+        required: Required::No,
+        value_kind: ValueKind::Bool,
+        description_md: "Plugin output styles only. Set to `true` to apply this style automatically whenever the plugin is enabled. Overrides the user's `outputStyle` setting.",
+        default: Some("false"),
     },
 ];
 
