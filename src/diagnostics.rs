@@ -5,14 +5,10 @@ use crate::schema::{self, FieldDef, Required, Schema, ValueKind};
 use ropey::Rope;
 use std::collections::HashSet;
 use std::ops::Range;
-use std::path::Path;
 use tower_lsp::lsp_types::*;
 
-pub async fn validate_document(
-    uri: &Url,
-    documents: &DocumentStore,
-    workspace: &crate::workspace::WorkspaceIndex,
-) -> Vec<Diagnostic> {
+/// Single-file schema diagnostics for an open document.
+pub fn validate_document(uri: &Url, documents: &DocumentStore) -> Vec<Diagnostic> {
     let Some(kind) = file_kind::detect(uri) else {
         return vec![];
     };
@@ -22,23 +18,11 @@ pub async fn validate_document(
     let Some(rope) = documents.get_rope(uri) else {
         return vec![];
     };
-    let schema = schema::for_kind(kind);
-    let root = crate::workspace::find_workspace_root(uri);
-    validate_inner(&text, &rope, schema, Some(workspace), root.as_deref())
+    validate(&text, &rope, schema::for_kind(kind))
 }
 
-/// Public interface for tests: no workspace cross-ref checking.
+/// Schema diagnostics for one file's text.
 pub fn validate(text: &str, rope: &Rope, schema: Schema) -> Vec<Diagnostic> {
-    validate_inner(text, rope, schema, None, None)
-}
-
-pub fn validate_inner(
-    text: &str,
-    rope: &Rope,
-    schema: Schema,
-    workspace: Option<&crate::workspace::WorkspaceIndex>,
-    root: Option<&Path>,
-) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let Some(parsed) = parse(text) else {
         // No frontmatter at all — that's not an error.
@@ -132,27 +116,7 @@ pub fn validate_inner(
         }
     }
 
-    // 6. Cross-ref: warn on unresolved `agent:` field in skill and command files.
-    if matches!(schema.name, "skill" | "command") {
-        if let (Some(ws), Some(root)) = (workspace, root) {
-            let _ = ws.ensure_indexed(root);
-            let indexed = ws.subagents(root);
-            let builtins = crate::schema::agent::BUILTIN_AGENTS;
-            if let Some(agent_field) = parsed.fields.iter().find(|f| f.name == "agent") {
-                if let Some(name) = agent_field.value.data.as_str() {
-                    let known_agent = builtins.contains(&name) || indexed.iter().any(|s| s == name);
-                    if !known_agent {
-                        out.push(diagnostic(
-                            rope,
-                            agent_field.value_span.clone(),
-                            DiagnosticSeverity::WARNING,
-                            format!("Unknown subagent `{name}`"),
-                        ));
-                    }
-                }
-            }
-        }
-    }
+    // Cross-file rules live in `crate::graph`.
 
     out
 }

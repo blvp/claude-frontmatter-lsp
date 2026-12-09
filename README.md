@@ -8,7 +8,12 @@ frontmatter block and body substitution variables — all without requiring any 
 ## Features
 
 - **Diagnostics** — Schema validation (unknown fields, invalid enums, bad slugs, oversized
-  descriptions, unresolved agent refs), 300 ms debounced
+  descriptions), 300 ms debounced
+- **Workspace rules** — A graph of the repo's agents, skills, commands and MCP servers, checked
+  for unresolved references and capability mismatches across files (see
+  [Workspace rules](#workspace-rules)); published for every file, opened or not
+- **Code actions** — Did-you-mean fixes for unresolved names, "add missing tools to `tools:`",
+  "add `context: fork`", "add `background: false`"
 - **Hover** — Field description, type, required status, allowed values, and default value for every
   supported frontmatter key; description for every built-in body variable
 - **Completion** — Frontmatter keys (with value snippets), enum values, known tool names with
@@ -99,20 +104,67 @@ vim.lsp.enable("claude-frontmatter-lsp")
 
 `claude-frontmatter-lsp` speaks standard LSP over stdio. Point any LSP client at the binary.
 
+## Workspace rules
+
+Every `.claude/` root is read as a graph: agents (`.claude/agents/**/*.md`, identified by `name:`),
+skills (`.claude/skills/*/SKILL.md`, by directory name or `name:`), commands
+(`.claude/commands/**/*.md`), and MCP servers (`.mcp.json`, `mcpServers` in `.claude/settings.json`,
+and an agent's inline `mcpServers`). Open buffers count over their saved copy, so a change in one
+file republishes the files it affects.
+
+**The repository is the source of truth.** Nothing in `~/.claude`, plugins, or
+`settings.local.json` is read: a cloud session sees only what is committed, so a reference that
+resolves only on your machine is reported. Bundled skills and built-in subagents ship with Claude
+Code and always resolve.
+
+Each diagnostic carries its rule code; the message ends with the rule's slug.
+
+| Code | Slug | Default | Reports |
+|------|------|---------|---------|
+| CFL101 | `unresolved-skill` | warning | `skills:` entry not defined in the repo |
+| CFL102 | `unresolved-agent` | warning | `agent:` not a built-in and not defined in the repo |
+| CFL103 | `agent-without-fork` | warning | `agent:` without `context: fork` (ignored by Claude Code) |
+| CFL104 | `unresolved-tool-ref` | warning | `Skill(x)` / `Agent(x)` in a tool list that doesn't resolve |
+| CFL105 | `unresolved-mcp-server` | warning | `mcp__srv…` or an `mcpServers:` name not declared in the repo |
+| CFL106 | `duplicate-name` | error (agents) / warning (skills) | Two agents or skills with the same name |
+| CFL107 | `command-shadowed` | warning | A command a same-named skill hides |
+| CFL108 | `overrides-builtin` | hint | A project agent replacing a built-in one |
+| CFL109 | `preload-not-invocable` | error | Preloading a `disable-model-invocation: true` skill |
+| CFL110 | `too-many-preloads` | warning | `skills:` entries past the 32-skill preload limit |
+| CFL111 | `agent-type-list-ignored` | info | `Agent(types)` in a subagent (only honored under `claude --agent`) |
+| CFL201 | `tool-gap` | warning | A preloaded skill, or a forked skill's agent, lacks tools the skill's `allowed-tools` lists |
+| CFL202 | `disallowed-cancels` | warning | `disallowedTools` removes a tool a skill relies on |
+| CFL203 | `tool-allowed-and-denied` | warning | A tool in both `tools` and `disallowedTools` |
+| CFL204 | `specifier-removes-tool` | warning | `disallowedTools: Bash(git push *)` removes all of `Bash` |
+| CFL205 | `permission-mode-conflict` | warning (`plan`) / info (`dontAsk`) | `permissionMode` that blocks what the skills need |
+| CFL206 | `background-fork-tool-gap` | warning | A background `context: fork` skill needing tools background subagents don't get |
+
+A skill's `allowed-tools` only pre-approves tools; it never adds one to an agent's pool. The tier 2
+rules (CFL2xx) use it as the statement of what the skill needs.
+
 ## Configuration (`initializationOptions`)
 
-> **v0.1.0 status:** These options are documented as the intended configuration surface. In the
-> current release the server hardcodes all defaults (300 ms debounce, diagnostics enabled,
-> personal-scope indexing on). None of the keys below are read from `initializationOptions` yet;
-> they will be wired through in a v0.1.x patch.
+Read from `initializationOptions` and from `workspace/didChangeConfiguration` (either the object
+itself or nested under `"claude-frontmatter-lsp"`). Only `rules` and `mcp_external_servers` are wired
+so far; the other keys are documented defaults.
 
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|
 | `diagnostics_debounce_ms` | u64 | 300 | Diagnostic publish debounce in milliseconds |
 | `diagnostics_enabled` | bool | true | Set to `false` to disable diagnostics and keep only completion + hover |
-| `crossref_personal_scope` | bool | true | Index `~/.claude/{agents,skills,commands}/` at startup |
-| `crossref_extra_dirs` | string[] | `[]` | Additional roots to index (e.g., plugin directories under development) |
 | `body_vars_enabled` | bool | true | Set to `false` to disable body-variable completion |
+| `rules` | map | `{}` | Per-rule severity by code or slug: `error`, `warning`, `info`, `hint`, `off` |
+| `mcp_external_servers` | string[] | `[]` | MCP servers that live outside the repo on purpose (e.g. claude.ai connectors) |
+
+```lua
+vim.lsp.config["claude-frontmatter-lsp"] = {
+  -- …
+  init_options = {
+    rules = { ["overrides-builtin"] = "off", CFL105 = "error" },
+    mcp_external_servers = { "claude_ai_Slack" },
+  },
+}
+```
 
 ## Troubleshooting
 
@@ -137,7 +189,8 @@ Post-v0.1 items tracked in the design spec:
 - Code action: "fix this enum value" (offer the closest match)
 - Code action: "remove unknown field"
 - Validate `hooks:` nested object beyond hover docs on the key itself
-- JSON config files (`settings.json`, `plugin.json`, `.mcp.json`)
+- JSON config files (`settings.json`, `plugin.json`, `.mcp.json`) as documents with their own diagnostics
+- Workspace rules for nested `.claude/` directories in a monorepo, and for built-in agents' tool sets
 - Disk-persisted cross-reference cache across server restarts
 
 ## License

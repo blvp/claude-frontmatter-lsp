@@ -1,11 +1,14 @@
+use crate::config::ServerConfig;
 use crate::diagnostics::validate_document;
 use crate::document::DocumentStore;
+use crate::graph::{publish, Graph};
 use crate::hover::handle_hover;
 use crate::workspace::{find_workspace_root, WorkspaceIndex};
 use dashmap::DashMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use tokio::task::JoinHandle;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
@@ -14,10 +17,95 @@ use tracing::{debug, info};
 
 const DEBOUNCE_MS: u64 = 300;
 
-pub struct Backend {
+/// Publishes diagnostics: per-document schema checks merged with the
+/// workspace-graph rules of the document's `.claude/` root. Cheap to clone.
+#[derive(Clone)]
+struct Engine {
     client: Client,
     documents: Arc<DocumentStore>,
+    config: Arc<RwLock<ServerConfig>>,
+    /// Last published graph diagnostics, per root, per file.
+    graph_diags: Arc<DashMap<PathBuf, HashMap<Url, Vec<Diagnostic>>>>,
+    /// Serializes analyses of one root so publishes never go out of order.
+    root_locks: Arc<DashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl Engine {
+    /// Rebuild `root`'s graph, rerun the rules, and publish every file whose
+    /// graph diagnostics changed, plus every file in `force`.
+    async fn analyze_root(&self, root: PathBuf, force: &[Url]) {
+        let lock = self.root_locks.entry(root.clone()).or_default().clone();
+        let _guard = lock.lock().await;
+
+        let open: HashMap<PathBuf, String> = self
+            .documents
+            .uris()
+            .into_iter()
+            .filter_map(|u| {
+                let p = u.to_file_path().ok()?;
+                p.starts_with(&root).then_some(())?;
+                Some((p, self.documents.get_text(&u)?))
+            })
+            .collect();
+        let cfg = self.config.read().unwrap().clone();
+        let build_root = root.clone();
+        let fresh = tokio::task::spawn_blocking(move || {
+            let extra: Vec<PathBuf> = open.keys().cloned().collect();
+            let g = Graph::build(&build_root, &|p| open.get(p).cloned(), &extra);
+            publish::analyze(&g, &cfg)
+        })
+        .await
+        .unwrap_or_default();
+
+        let prev = self
+            .graph_diags
+            .insert(root, fresh.clone())
+            .unwrap_or_default();
+        let mut targets: Vec<Url> = fresh.keys().chain(prev.keys()).cloned().collect();
+        targets.extend(force.iter().cloned());
+        targets.sort();
+        targets.dedup();
+        for uri in targets {
+            let now = fresh.get(&uri).cloned().unwrap_or_default();
+            let before = prev.get(&uri).map(Vec::as_slice).unwrap_or(&[]);
+            if force.contains(&uri) || before != now.as_slice() {
+                self.publish_merged(uri, now).await;
+            }
+        }
+    }
+
+    /// Publish `graph` diagnostics for `uri`, plus schema diagnostics if it's open.
+    async fn publish_merged(&self, uri: Url, graph: Vec<Diagnostic>) {
+        let version = self.documents.get_version(&uri);
+        let mut diags = if version.is_some() {
+            validate_document(&uri, &self.documents)
+        } else {
+            vec![]
+        };
+        diags.extend(graph);
+        self.client.publish_diagnostics(uri, diags, version).await;
+    }
+
+    /// Analyze `uri` (and its root's graph) and publish.
+    async fn refresh_document(&self, uri: Url) {
+        match find_workspace_root(&uri) {
+            Some(root) => self.analyze_root(root, std::slice::from_ref(&uri)).await,
+            None => self.publish_merged(uri, vec![]).await,
+        }
+    }
+
+    fn known_roots(&self) -> Vec<PathBuf> {
+        self.graph_diags.iter().map(|e| e.key().clone()).collect()
+    }
+}
+
+pub struct Backend {
+    client: Client,
+    engine: Engine,
+    documents: Arc<DocumentStore>,
     workspace: Arc<WorkspaceIndex>,
+    /// Workspace folders from `initialize`, analyzed once the client is ready.
+    initial_roots: std::sync::Mutex<Vec<PathBuf>>,
     /// Per-URI debounce task, tagged with a generation so a finishing task only
     /// removes its own entry, never a newer one scheduled while it was publishing.
     pending_diagnostics: Arc<DashMap<Url, (u64, JoinHandle<()>)>>,
@@ -28,10 +116,19 @@ pub struct Backend {
 
 impl Backend {
     pub fn new(client: Client) -> Self {
+        let documents = Arc::new(DocumentStore::new());
         Self {
+            engine: Engine {
+                client: client.clone(),
+                documents: documents.clone(),
+                config: Arc::new(RwLock::new(ServerConfig::default())),
+                graph_diags: Arc::new(DashMap::new()),
+                root_locks: Arc::new(DashMap::new()),
+            },
             client,
-            documents: Arc::new(DocumentStore::new()),
+            documents,
             workspace: Arc::new(WorkspaceIndex::new()),
+            initial_roots: std::sync::Mutex::new(vec![]),
             pending_diagnostics: Arc::new(DashMap::new()),
             generation: AtomicU64::new(0),
             watch_dynamic: AtomicBool::new(false),
@@ -52,19 +149,13 @@ impl Backend {
             handle.abort();
         }
         let gen = self.generation.fetch_add(1, Ordering::Relaxed);
-        let client = self.client.clone();
-        let documents = self.documents.clone();
-        let workspace = self.workspace.clone();
+        let engine = self.engine.clone();
         let pending = self.pending_diagnostics.clone();
         let task_uri = uri.clone();
 
         let handle = tokio::spawn(async move {
             tokio::time::sleep(tokio::time::Duration::from_millis(DEBOUNCE_MS)).await;
-            let version = documents.get_version(&task_uri);
-            let diags = validate_document(&task_uri, &documents, &workspace).await;
-            client
-                .publish_diagnostics(task_uri.clone(), diags, version)
-                .await;
+            engine.refresh_document(task_uri.clone()).await;
             pending.remove_if(&task_uri, |_, (g, _)| *g == gen);
         });
 
@@ -83,6 +174,20 @@ impl LanguageServer for Backend {
             .and_then(|d| d.dynamic_registration)
             .unwrap_or(false);
         self.watch_dynamic.store(dynamic, Ordering::Relaxed);
+        if let Some(opts) = params.initialization_options {
+            *self.engine.config.write().unwrap() = ServerConfig::from_value(opts);
+        }
+        #[allow(deprecated)]
+        let folders: Vec<Url> = match (params.workspace_folders, params.root_uri) {
+            (Some(f), _) if !f.is_empty() => f.into_iter().map(|f| f.uri).collect(),
+            (_, Some(u)) => vec![u],
+            _ => vec![],
+        };
+        *self.initial_roots.lock().unwrap() = folders
+            .iter()
+            .filter_map(|u| u.to_file_path().ok())
+            .filter(|p| p.join(".claude").is_dir())
+            .collect();
         Ok(InitializeResult {
             server_info: Some(ServerInfo {
                 name: "claude-frontmatter-lsp".into(),
@@ -93,6 +198,12 @@ impl LanguageServer for Backend {
                     TextDocumentSyncKind::INCREMENTAL,
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                code_action_provider: Some(CodeActionProviderCapability::Options(
+                    CodeActionOptions {
+                        code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]),
+                        ..Default::default()
+                    },
+                )),
                 completion_provider: Some(CompletionOptions {
                     trigger_characters: Some(vec![":".into(), "$".into()]),
                     ..Default::default()
@@ -104,18 +215,30 @@ impl LanguageServer for Backend {
 
     async fn initialized(&self, _: InitializedParams) {
         info!("claude-frontmatter-lsp server ready");
+        // Report workspace-wide problems without waiting for a file to be opened.
+        let roots = std::mem::take(&mut *self.initial_roots.lock().unwrap());
+        for root in roots {
+            let engine = self.engine.clone();
+            tokio::spawn(async move { engine.analyze_root(root, &[]).await });
+        }
         if self.watch_dynamic.load(Ordering::Relaxed) {
             // Ask the client to watch the files the cross-ref index is built from.
             // Spawned: the response must not hold up message processing.
             let client = self.client.clone();
             tokio::spawn(async move {
-                let watchers = ["**/.claude/agents/*.md", "**/.claude/skills/*/SKILL.md"]
-                    .into_iter()
-                    .map(|glob| FileSystemWatcher {
-                        glob_pattern: GlobPattern::String(glob.into()),
-                        kind: None, // create | change | delete
-                    })
-                    .collect();
+                let watchers = [
+                    "**/.claude/agents/**/*.md",
+                    "**/.claude/skills/*/SKILL.md",
+                    "**/.claude/commands/**/*.md",
+                    "**/.claude/settings.json",
+                    "**/.mcp.json",
+                ]
+                .into_iter()
+                .map(|glob| FileSystemWatcher {
+                    glob_pattern: GlobPattern::String(glob.into()),
+                    kind: None, // create | change | delete
+                })
+                .collect();
                 let registration = Registration {
                     id: "claude-frontmatter-lsp/watched-files".into(),
                     method: "workspace/didChangeWatchedFiles".into(),
@@ -153,12 +276,25 @@ impl LanguageServer for Backend {
             }
         })
         .await;
-        // Cross-ref diagnostics of open documents may have changed.
-        for uri in self.documents.uris() {
-            if find_workspace_root(&uri).is_some_and(|r| roots.contains(&r)) {
-                self.schedule_diagnostics(uri);
-            }
+        // Rerun the graph rules; files whose findings changed get republished.
+        for root in roots {
+            self.engine.analyze_root(root, &[]).await;
         }
+    }
+
+    async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
+        if params.settings.is_null() {
+            return;
+        }
+        *self.engine.config.write().unwrap() = ServerConfig::from_value(params.settings);
+        for root in self.engine.known_roots() {
+            self.engine.analyze_root(root, &[]).await;
+        }
+    }
+
+    async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        let actions = publish::code_actions(&params.context.diagnostics);
+        Ok((!actions.is_empty()).then_some(actions))
     }
 
     async fn shutdown(&self) -> Result<()> {
@@ -199,9 +335,8 @@ impl LanguageServer for Backend {
             handle.abort();
         }
         self.documents.close(uri);
-        self.client
-            .publish_diagnostics(uri.clone(), vec![], None)
-            .await;
+        // Drops schema diagnostics; graph findings for the saved file stay.
+        self.engine.refresh_document(uri.clone()).await;
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {

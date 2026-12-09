@@ -10,6 +10,7 @@ pub mod diagnostics;
 pub mod document;
 pub mod file_kind;
 pub mod frontmatter;
+pub mod graph;
 pub mod hover;
 pub mod position;
 pub mod schema;

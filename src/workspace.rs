@@ -106,8 +106,9 @@ fn scan_md_basenames(dir: &Path) -> Result<HashSet<String>> {
     Ok(out)
 }
 
-/// Scan a directory for `*.md` subagent files; return each one's frontmatter
-/// `name:`, or the file stem when the file has no usable `name:`.
+/// Scan a directory, recursively (as Claude Code does), for `*.md` subagent
+/// files; return each one's frontmatter `name:`, or the file stem when the file
+/// has no usable `name:`.
 fn scan_agent_names(dir: &Path) -> Result<HashSet<String>> {
     let mut out = HashSet::new();
     let entries = match std::fs::read_dir(dir) {
@@ -117,6 +118,10 @@ fn scan_agent_names(dir: &Path) -> Result<HashSet<String>> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        if path.is_dir() {
+            out.extend(scan_agent_names(&path)?);
+            continue;
+        }
         if path.extension().and_then(|s| s.to_str()) != Some("md") {
             continue;
         }

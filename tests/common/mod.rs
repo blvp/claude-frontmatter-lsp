@@ -107,6 +107,11 @@ impl LspClient {
 
     /// Spawn + `initialize` + `initialized`, with an editor-like capability set.
     pub async fn start(root: Option<&std::path::Path>) -> (Self, Value) {
+        Self::start_with(root, Value::Null).await
+    }
+
+    /// Like [`start`], passing `initializationOptions`.
+    pub async fn start_with(root: Option<&std::path::Path>, options: Value) -> (Self, Value) {
         let client = Self::spawn().await;
         let root_uri = root.map(|p| format!("file://{}", p.display()));
         let folders =
@@ -118,16 +123,20 @@ impl LspClient {
                     "processId": std::process::id(),
                     "rootUri": root_uri,
                     "workspaceFolders": folders,
+                    "initializationOptions": options,
                     "capabilities": {
                         "general": { "positionEncodings": ["utf-16"] },
                         "textDocument": {
                             "synchronization": { "didSave": true, "dynamicRegistration": false },
                             "publishDiagnostics": { "versionSupport": true },
                             "hover": { "contentFormat": ["markdown", "plaintext"] },
-                            "completion": { "completionItem": { "snippetSupport": true } }
+                            "completion": { "completionItem": { "snippetSupport": true } },
+                            "codeAction": { "codeActionLiteralSupport": { "codeActionKind": { "valueSet": ["quickfix"] } } }
                         },
                         "workspace": {
                             "workspaceFolders": true,
+                            "configuration": false,
+                            "didChangeConfiguration": { "dynamicRegistration": false },
                             "didChangeWatchedFiles": { "dynamicRegistration": true }
                         }
                     }

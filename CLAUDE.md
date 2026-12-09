@@ -45,7 +45,13 @@ src/
   hover.rs               hover() — looks up FieldDef → markdown blob
   completion.rs          completion() — key/enum/cross-ref/body-var dispatch
   diagnostics.rs         validate against schema; debounced 300 ms
-  workspace.rs           indexes .claude/{agents,skills,commands} for cross-refs
+  workspace.rs           name index of .claude/{agents,skills,commands} for completion
+  graph/
+    mod.rs               workspace graph: nodes (agent/skill/command/MCP) + typed edges
+    tools.rs             tool-list parsing (`Bash(git *)`, mcp__ patterns)
+    rules.rs             rule engine: CFL1xx unresolved refs, CFL2xx capability checks
+    publish.rs           findings → per-file Diagnostics (+ quick fixes in `data`)
+    suggest.rs           did-you-mean
   schema/
     mod.rs               pub structs: Schema, FieldDef, ValueKind
     skill.rs             skill schema instance (+ slash-command alias)
@@ -83,10 +89,13 @@ backend.rs  (tower-lsp LanguageServer trait)
     ├── hover                              →  position.rs → schema/* → hover.rs
     ├── completion                         →  position.rs → schema/* → completion.rs
     │                                         (cross-refs consult workspace.rs)
-    └── diagnostics (debounced 300 ms)     →  diagnostics.rs (schema validate)
-                                              (cross-refs consult workspace.rs)
+    ├── diagnostics (debounced 300 ms)     →  diagnostics.rs (schema validate)
+    │                                         + graph/ (rebuild root graph, run rules,
+    │                                           publish every file whose findings changed)
+    └── codeAction                         →  graph/publish.rs (fixes from Diagnostic.data)
 
-workspace/didChangeWatchedFiles  →  workspace.rs.refresh()
+workspace/didChangeWatchedFiles  →  workspace.rs.refresh() + graph rerun
+initialized                      →  graph run for each workspace folder (workspace-wide publish)
 ```
 
 **Critical paths:**
@@ -160,9 +169,9 @@ Debug tracing: `RUST_LOG=claude_frontmatter_lsp=debug nvim myfile.md`
 |-----|------|---------|-------|
 | `diagnostics_debounce_ms` | u64 | 300 | Diagnostic publish debounce in milliseconds |
 | `diagnostics_enabled` | bool | true | Off-switch for diagnostics |
-| `crossref_personal_scope` | bool | true | Index `~/.claude/{agents,skills,commands}/` at startup |
-| `crossref_extra_dirs` | string[] | `[]` | Additional roots to index |
 | `body_vars_enabled` | bool | true | Disable body-variable completion |
+| `rules` | map | `{}` | **Wired.** Rule severity by code/slug; `off` disables |
+| `mcp_external_servers` | string[] | `[]` | **Wired.** MCP servers allowed to live outside the repo |
 
 ---
 
@@ -183,6 +192,11 @@ Debug tracing: `RUST_LOG=claude_frontmatter_lsp=debug nvim myfile.md`
 - `WorkspaceIndex` is lazily populated; the workspace root is determined as the nearest ancestor
   directory that contains a `.claude/` subdirectory. There is no `.git/` fallback in the server —
   `.git` appears only in the Neovim `root_markers` config as a client-side attach hint.
+
+- Workspace graph policy: the repo is the source of truth. Never index `~/.claude`, plugins, or
+  `settings.local.json`; a ref resolving only there is a real defect for cloud sessions.
+  The graph is rebuilt per analysis (cheap); `Engine::analyze_root` serializes per root and only
+  republishes files whose graph diagnostics changed (plus the triggering document).
 
 - `Schema::field()` does a linear scan over the field list. This is intentional — field lists are
   ~16 entries; a hash map would be premature optimization and harder to read.

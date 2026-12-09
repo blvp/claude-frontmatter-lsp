@@ -92,6 +92,22 @@ pub struct Parsed {
     pub error: Option<String>,
 }
 
+impl Parsed {
+    /// Absolute byte span in `text` (the string passed to [`parse`]) of any node
+    /// inside the frontmatter, e.g. an item of a sequence value.
+    pub fn span_of(&self, text: &str, node: &saphyr::MarkedYaml<'_>) -> Range<usize> {
+        absolute_span(
+            node,
+            &text[self.location.yaml.clone()],
+            self.location.yaml.start,
+        )
+    }
+
+    pub fn field(&self, name: &str) -> Option<&ParsedField> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+}
+
 /// Parse the frontmatter block. Returns `None` if there is no block at all.
 ///
 /// Spans are absolute byte offsets into the original `text` string.

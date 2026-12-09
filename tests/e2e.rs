@@ -657,3 +657,235 @@ async fn every_file_kind_validates_and_hovers() {
     }
     client.shutdown().await;
 }
+
+// ---------------------------------------------------------------------------
+// Workspace graph rules (CFL1xx / CFL2xx)
+// ---------------------------------------------------------------------------
+
+fn code_of(d: &Value) -> &str {
+    d["code"].as_str().unwrap_or("")
+}
+
+fn with_code<'a>(diags: &'a [Value], code: &str) -> Vec<&'a Value> {
+    diags.iter().filter(|d| code_of(d) == code).collect()
+}
+
+/// Wait until a publish for `uri` satisfies `pred`; returns that publish.
+async fn diagnostics_until(
+    client: &LspClient,
+    uri: &str,
+    pred: impl Fn(&[Value]) -> bool,
+) -> Vec<Value> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let n = client
+            .next_diagnostics(uri, left)
+            .await
+            .unwrap_or_else(|| panic!("no matching diagnostics for {uri}"));
+        let d = n.msg["params"]["diagnostics"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if pred(&d) {
+            return d;
+        }
+    }
+}
+
+/// Problems in files nobody opened are published once the server starts, so
+/// `:copen` shows a repo's broken references without visiting each file.
+#[tokio::test]
+async fn graph_reports_unopened_files_on_startup() {
+    let ws = Workspace::new();
+    let agent = ws.write(
+        ".claude/agents/a.md",
+        "---\nname: a\ndescription: d\nskills: [deplyo]\n---\n",
+    );
+    ws.write(
+        ".claude/skills/deploy/SKILL.md",
+        "---\ndescription: d\n---\n",
+    );
+    let (client, _) = LspClient::start(Some(&ws.root())).await;
+
+    let d = client.diagnostics(&agent).await;
+    client.shutdown().await;
+    let hit = with_code(&d, "CFL101");
+    assert_eq!(hit.len(), 1, "{d:?}");
+    assert_eq!(hit[0]["severity"], 2);
+    assert_eq!(range_of(hit[0]), [[3, 9], [3, 15]]);
+    assert!(hit[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Did you mean `deploy`"));
+}
+
+/// Editing a skill's `allowed-tools` (unsaved buffer) republishes the agent that
+/// preloads it, which isn't open.
+#[tokio::test]
+async fn graph_edit_republishes_dependent_file() {
+    let ws = Workspace::new();
+    let agent = ws.write(
+        ".claude/agents/a.md",
+        "---\nname: a\ndescription: d\ntools: Read\nskills: s\n---\n",
+    );
+    let v1 = "---\ndescription: d\nallowed-tools: Read\n---\n";
+    let skill = ws.write(".claude/skills/s/SKILL.md", v1);
+    let (client, _) = LspClient::start(Some(&ws.root())).await;
+
+    let d = open_and_diagnose(&client, &skill, v1).await;
+    assert!(d.is_empty(), "{d:?}");
+    client
+        .did_change_full(
+            &skill,
+            2,
+            "---\ndescription: d\nallowed-tools: Read Bash(make *)\n---\n",
+        )
+        .await;
+    let d = diagnostics_until(&client, &agent, |d| !d.is_empty()).await;
+    let gap = with_code(&d, "CFL201");
+    assert_eq!(gap.len(), 1, "{d:?}");
+    assert!(gap[0]["message"].as_str().unwrap().contains("`Bash`"));
+
+    // Reverting the buffer clears it again.
+    client.did_change_full(&skill, 3, v1).await;
+    let d = diagnostics_until(&client, &agent, |d| d.is_empty()).await;
+    assert!(d.is_empty());
+    client.shutdown().await;
+}
+
+/// Quick fixes ride in `Diagnostic.data` and come back as code actions: a
+/// did-you-mean rename and a cross-file "add missing tools" edit.
+#[tokio::test]
+async fn graph_code_actions_fix_references_and_tool_gaps() {
+    let ws = Workspace::new();
+    let agent_text = "---\nname: a\ndescription: d\ntools: Read\n---\n";
+    let agent = ws.write(".claude/agents/a.md", agent_text);
+    let skill_text = "---\ndescription: d\ncontext: fork\nagent: aa\nbackground: false\nallowed-tools: Edit\n---\n";
+    let skill = ws.write(".claude/skills/s/SKILL.md", skill_text);
+    let (client, _) = LspClient::start(Some(&ws.root())).await;
+
+    let d = open_and_diagnose(&client, &skill, skill_text).await;
+    let unresolved = with_code(&d, "CFL102");
+    assert_eq!(unresolved.len(), 1, "{d:?}");
+    let resp = client
+        .request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": skill },
+                "range": unresolved[0]["range"],
+                "context": { "diagnostics": [unresolved[0]] }
+            }),
+        )
+        .await;
+    let action = &resp["result"][0];
+    assert_eq!(action["kind"], "quickfix");
+    assert_eq!(action["title"], "Change to `a`");
+    let edits = &action["edit"]["changes"][&skill];
+    assert_eq!(edits[0]["newText"], "a");
+    assert_eq!(range_of(&edits[0]), [[3, 7], [3, 9]]);
+
+    // Apply the rename; now the fork target lacks `Edit`.
+    let fixed = skill_text.replace("agent: aa", "agent: a");
+    client.did_change_full(&skill, 2, &fixed).await;
+    let d = client.diagnostics_for_version(&skill, 2).await;
+    let gap = with_code(&d, "CFL201");
+    assert_eq!(gap.len(), 1, "{d:?}");
+    let resp = client
+        .request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": skill },
+                "range": gap[0]["range"],
+                "context": { "diagnostics": [gap[0]] }
+            }),
+        )
+        .await;
+    let action = &resp["result"][0];
+    let edits = &action["edit"]["changes"][&agent];
+    assert_eq!(edits[0]["newText"], ", Edit", "{resp}");
+    assert_eq!(range_of(&edits[0]), [[3, 11], [3, 11]]);
+    client.shutdown().await;
+}
+
+/// Severity comes from `initializationOptions.rules`; `didChangeConfiguration`
+/// can turn a rule off, which republishes without it.
+#[tokio::test]
+async fn graph_rule_severity_is_configurable() {
+    let ws = Workspace::new();
+    let text = "---\ndescription: d\ncontext: fork\nagent: ghost\n---\n";
+    let skill = ws.write(".claude/skills/s/SKILL.md", text);
+    let (client, _) = LspClient::start_with(
+        Some(&ws.root()),
+        json!({ "rules": { "unresolved-agent": "error" } }),
+    )
+    .await;
+
+    let d = diagnostics_until(&client, &skill, |d| !d.is_empty()).await;
+    assert_eq!(with_code(&d, "CFL102")[0]["severity"], 1, "{d:?}");
+
+    client
+        .notify(
+            "workspace/didChangeConfiguration",
+            json!({ "settings": { "claude-frontmatter-lsp": { "rules": { "CFL102": "off" } } } }),
+        )
+        .await;
+    let d = diagnostics_until(&client, &skill, |d| d.is_empty()).await;
+    assert!(d.is_empty());
+    client.shutdown().await;
+}
+
+/// Declaring the server in `.mcp.json` resolves `mcp__…` references once the
+/// client reports the new file; the closed agent file is republished clean.
+#[tokio::test]
+async fn graph_mcp_json_change_resolves_servers() {
+    let ws = Workspace::new();
+    let agent = ws.write(
+        ".claude/agents/a.md",
+        "---\nname: a\ndescription: d\ntools: mcp__github__create_issue\n---\n",
+    );
+    let (client, _) = LspClient::start(Some(&ws.root())).await;
+
+    let d = client.diagnostics(&agent).await;
+    assert_eq!(with_code(&d, "CFL105").len(), 1, "{d:?}");
+    assert_eq!(range_of(with_code(&d, "CFL105")[0]), [[3, 12], [3, 18]]);
+
+    let mcp = ws.write(".mcp.json", r#"{"mcpServers":{"github":{"command":"gh"}}}"#);
+    client
+        .notify(
+            "workspace/didChangeWatchedFiles",
+            json!({ "changes": [{ "uri": mcp, "type": 1 }] }),
+        )
+        .await;
+    let d = diagnostics_until(&client, &agent, |d| d.is_empty()).await;
+    assert!(d.is_empty());
+    let registrations = client.seen("client/registerCapability").await;
+    client.shutdown().await;
+    let globs =
+        registrations[0]["params"]["registrations"][0]["registerOptions"]["watchers"].to_string();
+    assert!(
+        globs.contains(".mcp.json") && globs.contains("commands"),
+        "{globs}"
+    );
+}
+
+/// Closing a file drops its schema diagnostics but keeps graph findings for the
+/// saved copy on disk.
+#[tokio::test]
+async fn graph_findings_survive_did_close() {
+    let ws = Workspace::new();
+    let text = "---\ndescription: d\nagent: Explore\neffort: nope\n---\n";
+    let skill = ws.write(".claude/skills/s/SKILL.md", text);
+    let (client, _) = LspClient::start(Some(&ws.root())).await;
+    client.diagnostics(&skill).await; // startup publish (graph only)
+
+    let d = open_and_diagnose(&client, &skill, text).await;
+    assert!(find_diag(&d, "`effort` must be one of").is_some(), "{d:?}");
+    assert_eq!(with_code(&d, "CFL103").len(), 1, "{d:?}");
+
+    client.did_close(&skill).await;
+    let d = client.diagnostics(&skill).await;
+    client.shutdown().await;
+    assert!(find_diag(&d, "`effort`").is_none(), "{d:?}");
+    assert_eq!(with_code(&d, "CFL103").len(), 1, "{d:?}");
+}
