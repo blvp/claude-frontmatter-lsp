@@ -3,7 +3,8 @@ use crate::document::DocumentStore;
 use crate::hover::handle_hover;
 use crate::workspace::{find_workspace_root, WorkspaceIndex};
 use dashmap::DashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 use tower_lsp::jsonrpc::Result;
@@ -21,6 +22,8 @@ pub struct Backend {
     /// removes its own entry, never a newer one scheduled while it was publishing.
     pending_diagnostics: Arc<DashMap<Url, (u64, JoinHandle<()>)>>,
     generation: AtomicU64,
+    /// Client supports dynamic registration of `workspace/didChangeWatchedFiles`.
+    watch_dynamic: AtomicBool,
 }
 
 impl Backend {
@@ -31,6 +34,7 @@ impl Backend {
             workspace: Arc::new(WorkspaceIndex::new()),
             pending_diagnostics: Arc::new(DashMap::new()),
             generation: AtomicU64::new(0),
+            watch_dynamic: AtomicBool::new(false),
         }
     }
 
@@ -70,8 +74,15 @@ impl Backend {
 
 #[tower_lsp::async_trait]
 impl LanguageServer for Backend {
-    async fn initialize(&self, _: InitializeParams) -> Result<InitializeResult> {
+    async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
         info!("claude-frontmatter-lsp initializing");
+        let dynamic = params
+            .capabilities
+            .workspace
+            .and_then(|w| w.did_change_watched_files)
+            .and_then(|d| d.dynamic_registration)
+            .unwrap_or(false);
+        self.watch_dynamic.store(dynamic, Ordering::Relaxed);
         Ok(InitializeResult {
             server_info: Some(ServerInfo {
                 name: "claude-frontmatter-lsp".into(),
@@ -93,6 +104,61 @@ impl LanguageServer for Backend {
 
     async fn initialized(&self, _: InitializedParams) {
         info!("claude-frontmatter-lsp server ready");
+        if self.watch_dynamic.load(Ordering::Relaxed) {
+            // Ask the client to watch the files the cross-ref index is built from.
+            // Spawned: the response must not hold up message processing.
+            let client = self.client.clone();
+            tokio::spawn(async move {
+                let watchers = ["**/.claude/agents/*.md", "**/.claude/skills/*/SKILL.md"]
+                    .into_iter()
+                    .map(|glob| FileSystemWatcher {
+                        glob_pattern: GlobPattern::String(glob.into()),
+                        kind: None, // create | change | delete
+                    })
+                    .collect();
+                let registration = Registration {
+                    id: "claude-frontmatter-lsp/watched-files".into(),
+                    method: "workspace/didChangeWatchedFiles".into(),
+                    register_options: serde_json::to_value(
+                        DidChangeWatchedFilesRegistrationOptions { watchers },
+                    )
+                    .ok(),
+                };
+                if let Err(e) = client.register_capability(vec![registration]).await {
+                    debug!("file watcher registration failed: {e}");
+                }
+            });
+        }
+    }
+
+    async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
+        let roots: HashSet<_> = params
+            .changes
+            .iter()
+            .filter_map(|c| find_workspace_root(&c.uri))
+            .collect();
+        if roots.is_empty() {
+            return;
+        }
+        debug!(
+            "did_change_watched_files: refreshing {} root(s)",
+            roots.len()
+        );
+        let ws = self.workspace.clone();
+        let refresh_roots = roots.clone();
+        // Await the rescan so requests that follow see the fresh index.
+        let _ = tokio::task::spawn_blocking(move || {
+            for root in &refresh_roots {
+                let _ = ws.refresh(root);
+            }
+        })
+        .await;
+        // Cross-ref diagnostics of open documents may have changed.
+        for uri in self.documents.uris() {
+            if find_workspace_root(&uri).is_some_and(|r| roots.contains(&r)) {
+                self.schedule_diagnostics(uri);
+            }
+        }
     }
 
     async fn shutdown(&self) -> Result<()> {

@@ -54,3 +54,21 @@ fn refresh_picks_up_new_files() {
     idx.refresh(dir.path()).unwrap();
     assert_eq!(idx.subagents(dir.path()), vec!["new".to_string()]);
 }
+
+#[test]
+fn agents_indexed_by_frontmatter_name_with_stem_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join(".claude/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("reviewer.md"),
+        "---\nname: code-reviewer\ndescription: x\n---\n",
+    )
+    .unwrap();
+    std::fs::write(agents.join("bare.md"), "no frontmatter\n").unwrap();
+    let idx = WorkspaceIndex::new();
+    idx.ensure_indexed(dir.path()).unwrap();
+    let mut names = idx.subagents(dir.path());
+    names.sort();
+    assert_eq!(names, vec!["bare".to_string(), "code-reviewer".to_string()]);
+}

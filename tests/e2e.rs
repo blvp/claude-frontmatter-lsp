@@ -556,11 +556,9 @@ async fn crossref_uses_nearest_claude_root() {
     client.shutdown().await;
 }
 
-/// KNOWN BUG: Claude Code resolves subagents by their frontmatter `name:`, but
-/// the index keys them by filename. An agent in `reviewer.md` named
-/// `code-reviewer` is reported as unknown.
+/// Claude Code resolves subagents by their frontmatter `name:`, not the
+/// filename: an agent in `reviewer.md` named `code-reviewer` must resolve.
 #[tokio::test]
-#[should_panic(expected = "KNOWN BUG")]
 async fn crossref_agent_matched_by_frontmatter_name() {
     let ws = Workspace::new();
     ws.write(".claude/agents/reviewer.md", &agent_md("code-reviewer"));
@@ -574,15 +572,13 @@ async fn crossref_agent_matched_by_frontmatter_name() {
     client.shutdown().await;
     assert!(
         find_diag(&d, "Unknown subagent").is_none(),
-        "KNOWN BUG: agent resolved by filename, not `name:` — {d:?}"
+        "agent resolved by filename, not `name:` — {d:?}"
     );
 }
 
-/// KNOWN BUG: the server has no `workspace/didChangeWatchedFiles` handler (and
-/// never registers a watcher), so an agent created after the first request
-/// stays "unknown" until the server restarts.
+/// An agent created after the first request resolves once the client reports
+/// it via `workspace/didChangeWatchedFiles`.
 #[tokio::test]
-#[should_panic(expected = "KNOWN BUG")]
 async fn crossref_index_refreshes_on_watched_file_change() {
     let ws = Workspace::new();
     let uri = ws.write(".claude/skills/s/SKILL.md", &skill_with_agent("late"));
@@ -607,12 +603,18 @@ async fn crossref_index_refreshes_on_watched_file_change() {
         .await;
     let d = client.diagnostics_for_version(&uri, 2).await;
     let alive = client.is_alive().await;
+    let registrations = client.seen("client/registerCapability").await;
     client.shutdown().await;
 
     assert!(alive, "server died on didChangeWatchedFiles");
     assert!(
+        registrations.iter().any(|r| r["params"]["registrations"][0]["method"]
+            == "workspace/didChangeWatchedFiles"),
+        "server never asked the client to watch files: {registrations:?}"
+    );
+    assert!(
         find_diag(&d, "Unknown subagent").is_none(),
-        "KNOWN BUG: index not refreshed after didChangeWatchedFiles — {d:?}"
+        "index not refreshed after didChangeWatchedFiles — {d:?}"
     );
 }
 

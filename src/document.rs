@@ -70,6 +70,10 @@ impl DocumentStore {
         self.inner.get(uri).map(|s| s.text.clone())
     }
 
+    pub fn uris(&self) -> Vec<Url> {
+        self.inner.iter().map(|e| e.key().clone()).collect()
+    }
+
     pub fn get_version(&self, uri: &Url) -> Option<i32> {
         self.inner.get(uri).map(|s| s.version)
     }

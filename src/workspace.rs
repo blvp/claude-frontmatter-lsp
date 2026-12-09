@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use tower_lsp::lsp_types::Url;
 
 pub struct WorkspaceIndex {
-    /// Each value: names of `.md` files under `<root>/.claude/agents/`.
+    /// Each value: subagent names under `<root>/.claude/agents/` — the frontmatter
+    /// `name:` (what Claude Code resolves against), falling back to the file stem.
     subagents: DashMap<PathBuf, HashSet<String>>,
     skills: DashMap<PathBuf, HashSet<String>>,
     commands: DashMap<PathBuf, HashSet<String>>,
@@ -23,7 +24,7 @@ impl WorkspaceIndex {
     /// Ensure the given workspace root has been indexed. Idempotent.
     pub fn ensure_indexed(&self, root: &Path) -> Result<()> {
         if !self.subagents.contains_key(root) {
-            let agents = scan_md_basenames(&root.join(".claude").join("agents"))?;
+            let agents = scan_agent_names(&root.join(".claude").join("agents"))?;
             self.subagents.insert(root.to_path_buf(), agents);
         }
         if !self.skills.contains_key(root) {
@@ -37,12 +38,17 @@ impl WorkspaceIndex {
         Ok(())
     }
 
-    #[allow(dead_code)] // part of public API; used in tests and future watchdog support
+    /// Rescan `root`. Builds the new sets first and then swaps them in, so a
+    /// concurrent reader never observes an empty index mid-refresh.
     pub fn refresh(&self, root: &Path) -> Result<()> {
-        self.subagents.remove(root);
-        self.skills.remove(root);
-        self.commands.remove(root);
-        self.ensure_indexed(root)
+        let dot = root.join(".claude");
+        let agents = scan_agent_names(&dot.join("agents"))?;
+        let skills = scan_skill_dirnames(&dot.join("skills"))?;
+        let commands = scan_md_basenames(&dot.join("commands"))?;
+        self.subagents.insert(root.to_path_buf(), agents);
+        self.skills.insert(root.to_path_buf(), skills);
+        self.commands.insert(root.to_path_buf(), commands);
+        Ok(())
     }
 
     pub fn subagents(&self, root: &Path) -> Vec<String> {
@@ -95,6 +101,37 @@ fn scan_md_basenames(dir: &Path) -> Result<HashSet<String>> {
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                 out.insert(stem.to_string());
             }
+        }
+    }
+    Ok(out)
+}
+
+/// Scan a directory for `*.md` subagent files; return each one's frontmatter
+/// `name:`, or the file stem when the file has no usable `name:`.
+fn scan_agent_names(dir: &Path) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e.into()),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("md") {
+            continue;
+        }
+        let from_frontmatter = std::fs::read_to_string(&path).ok().and_then(|text| {
+            crate::frontmatter::parse(&text)?
+                .fields
+                .into_iter()
+                .find(|f| f.name == "name")
+                .and_then(|f| f.value.data.as_str().map(str::to_owned))
+                .filter(|n| !n.trim().is_empty())
+        });
+        let name = from_frontmatter
+            .or_else(|| path.file_stem().and_then(|s| s.to_str()).map(str::to_owned));
+        if let Some(name) = name {
+            out.insert(name);
         }
     }
     Ok(out)
