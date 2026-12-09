@@ -3,6 +3,7 @@ use crate::document::DocumentStore;
 use crate::hover::handle_hover;
 use crate::workspace::{find_workspace_root, WorkspaceIndex};
 use dashmap::DashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 use tower_lsp::jsonrpc::Result;
@@ -16,7 +17,10 @@ pub struct Backend {
     client: Client,
     documents: Arc<DocumentStore>,
     workspace: Arc<WorkspaceIndex>,
-    pending_diagnostics: Arc<DashMap<Url, JoinHandle<()>>>,
+    /// Per-URI debounce task, tagged with a generation so a finishing task only
+    /// removes its own entry, never a newer one scheduled while it was publishing.
+    pending_diagnostics: Arc<DashMap<Url, (u64, JoinHandle<()>)>>,
+    generation: AtomicU64,
 }
 
 impl Backend {
@@ -26,6 +30,7 @@ impl Backend {
             documents: Arc::new(DocumentStore::new()),
             workspace: Arc::new(WorkspaceIndex::new()),
             pending_diagnostics: Arc::new(DashMap::new()),
+            generation: AtomicU64::new(0),
         }
     }
 
@@ -39,9 +44,10 @@ impl Backend {
     }
 
     fn schedule_diagnostics(&self, uri: Url) {
-        if let Some((_, handle)) = self.pending_diagnostics.remove(&uri) {
+        if let Some((_, (_, handle))) = self.pending_diagnostics.remove(&uri) {
             handle.abort();
         }
+        let gen = self.generation.fetch_add(1, Ordering::Relaxed);
         let client = self.client.clone();
         let documents = self.documents.clone();
         let workspace = self.workspace.clone();
@@ -50,14 +56,15 @@ impl Backend {
 
         let handle = tokio::spawn(async move {
             tokio::time::sleep(tokio::time::Duration::from_millis(DEBOUNCE_MS)).await;
+            let version = documents.get_version(&task_uri);
             let diags = validate_document(&task_uri, &documents, &workspace).await;
             client
-                .publish_diagnostics(task_uri.clone(), diags, None)
+                .publish_diagnostics(task_uri.clone(), diags, version)
                 .await;
-            pending.remove(&task_uri);
+            pending.remove_if(&task_uri, |_, (g, _)| *g == gen);
         });
 
-        self.pending_diagnostics.insert(uri, handle);
+        self.pending_diagnostics.insert(uri, (gen, handle));
     }
 }
 
@@ -122,7 +129,7 @@ impl LanguageServer for Backend {
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = &params.text_document.uri;
         debug!("did_close: {uri}");
-        if let Some((_, handle)) = self.pending_diagnostics.remove(uri) {
+        if let Some((_, (_, handle))) = self.pending_diagnostics.remove(uri) {
             handle.abort();
         }
         self.documents.close(uri);

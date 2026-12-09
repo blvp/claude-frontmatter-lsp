@@ -70,6 +70,10 @@ impl DocumentStore {
         self.inner.get(uri).map(|s| s.text.clone())
     }
 
+    pub fn get_version(&self, uri: &Url) -> Option<i32> {
+        self.inner.get(uri).map(|s| s.version)
+    }
+
     pub fn get_rope(&self, uri: &Url) -> Option<Rope> {
         self.inner.get(uri).map(|s| s.rope.clone())
     }
@@ -95,7 +99,9 @@ pub fn lsp_pos_to_char_idx(rope: &Rope, pos: Position) -> Result<usize> {
     let mut utf16_remaining = pos.character as usize;
     let mut char_offset = 0;
     for ch in line_slice.chars() {
-        if utf16_remaining == 0 {
+        // Per spec, a character past the line length clamps to the line end;
+        // never step over the terminator onto the next line.
+        if utf16_remaining == 0 || ch == '\n' || ch == '\r' {
             break;
         }
         let utf16_len = ch.len_utf16();
