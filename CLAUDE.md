@@ -2,7 +2,7 @@
 
 ## Project Status
 
-**v0.1.0 — pre-release, feature-complete, pending distribution.**
+**v0.1.0 — released.** Distributed via GitHub Releases and the `blvp/tap` Homebrew tap.
 Rust LSP server binary only. No Lua plugin — users wire it up via Neovim's native `vim.lsp.config`.
 All 23 planned implementation tasks complete. 82 tests pass (unit + LSP harness integration).
 
@@ -11,10 +11,10 @@ All 23 planned implementation tasks complete. 82 tests pass (unit + LSP harness 
 | # | Task | Status |
 |---|------|--------|
 | 19 | README, CHANGELOG, CLAUDE.md | ✅ done |
-| 20 | GitHub Actions CI workflow (fmt + clippy + test, ubuntu + macos) | ⬜ |
-| 21 | GitHub Actions release workflow (5-target cross-compile + GitHub Release) | ⬜ |
-| 22 | Create `blvp/homebrew-tap` repo + `Formula/claude-frontmatter-lsp.rb` | ⬜ |
-| 23 | Tag `v0.1.0` and push — triggers release workflow | ⬜ |
+| 20 | GitHub Actions CI workflow (fmt + clippy + test, ubuntu + macos) | ✅ done |
+| 21 | GitHub Actions release workflow (5-target cross-compile + GitHub Release) | ✅ done |
+| 22 | Create `blvp/homebrew-tap` repo + `Formula/claude-frontmatter-lsp.rb` | ✅ done |
+| 23 | Tag `v0.1.0` and push — triggers release workflow | ✅ done |
 
 ---
 
