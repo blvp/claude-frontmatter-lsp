@@ -111,6 +111,7 @@ fn value_kind_label(k: &ValueKind) -> &'static str {
         ValueKind::Bool => "boolean",
         ValueKind::Int => "integer",
         ValueKind::Slug { .. } => "slug (lowercase, hyphens)",
+        ValueKind::Name { .. } => "string",
         ValueKind::Enum(_) => "enum",
         ValueKind::EnumOrPattern { .. } => "enum or pattern",
         ValueKind::ToolList => "tool list",

@@ -66,7 +66,9 @@ pub fn validate_inner(
             out.push(diagnostic(
                 rope,
                 field.name_span.clone(),
-                DiagnosticSeverity::ERROR,
+                // Claude Code ignores unknown keys, and the upstream schema grows
+                // faster than this server ships; flag, don't fail.
+                DiagnosticSeverity::WARNING,
                 format!("Unknown field `{}`", field.name),
             ));
             continue;
@@ -181,6 +183,30 @@ fn validate_field_value(
                 }
             }
         }
+        ValueKind::Name { max_len, forbidden } => {
+            if let Some(v) = scalar {
+                let len = v.chars().count();
+                let bad = v.chars().find(|c| forbidden.contains(c));
+                let msg = if v.trim().is_empty() {
+                    Some(format!("`{}` must not be empty", f.name))
+                } else if len > *max_len {
+                    Some(format!(
+                        "`{}` is {len} characters; the limit is {max_len}",
+                        f.name
+                    ))
+                } else {
+                    bad.map(|c| format!("`{}` must not contain `{c}`", f.name))
+                };
+                if let Some(msg) = msg {
+                    out.push(diagnostic(
+                        rope,
+                        field.value_span.clone(),
+                        DiagnosticSeverity::ERROR,
+                        msg,
+                    ));
+                }
+            }
+        }
         ValueKind::Bool => {
             if let Some(v) = scalar {
                 if !matches!(v, "true" | "false") {
@@ -230,12 +256,15 @@ fn validate_field_value(
             pattern_label,
         } => {
             if let Some(v) = scalar {
-                let ok = variants.contains(&v) || v.starts_with("claude-");
+                // Provider-specific IDs (Bedrock `us.anthropic.claude-…`, Vertex
+                // `claude-…@date`) don't share a prefix; accept anything naming claude.
+                // Claude Code doesn't reject unknown model strings, so this is a warning.
+                let ok = variants.contains(&v) || v.contains("claude");
                 if !ok {
                     out.push(diagnostic(
                         rope,
                         field.value_span.clone(),
-                        DiagnosticSeverity::ERROR,
+                        DiagnosticSeverity::WARNING,
                         format!(
                             "`{}` must be one of: {}; or any {}",
                             f.name,

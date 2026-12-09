@@ -90,7 +90,7 @@ pub fn value_items(
             items.push(CompletionItem {
                 label: format!("claude-…  ({pattern_label})"),
                 kind: Some(CompletionItemKind::SNIPPET),
-                insert_text: Some("claude-${1:opus-4-7}".into()),
+                insert_text: Some("claude-${1:sonnet-5-5}".into()),
                 insert_text_format: Some(InsertTextFormat::SNIPPET),
                 detail: Some((*pattern_label).into()),
                 ..Default::default()
@@ -249,6 +249,7 @@ fn value_kind_short(k: &ValueKind) -> &'static str {
         ValueKind::Bool => "boolean",
         ValueKind::Int => "integer",
         ValueKind::Slug { .. } => "slug",
+        ValueKind::Name { .. } => "string",
         ValueKind::Enum(_) | ValueKind::EnumOrPattern { .. } => "enum",
         ValueKind::ToolList => "tools",
         ValueKind::AgentRef => "subagent",
