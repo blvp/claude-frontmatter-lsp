@@ -2,19 +2,19 @@
 
 ## Project Status
 
-**v0.1.0 — pre-release, feature-complete, pending distribution.**
+**v0.2.0 — released.** Distributed via GitHub Releases and the `blvp/tap` Homebrew tap.
 Rust LSP server binary only. No Lua plugin — users wire it up via Neovim's native `vim.lsp.config`.
-All 23 planned implementation tasks complete. 82 tests pass (unit + LSP harness integration).
+All 23 planned implementation tasks complete. 128 tests pass (unit + LSP harness + stdio e2e).
 
 ### Distribution To-Do
 
 | # | Task | Status |
 |---|------|--------|
 | 19 | README, CHANGELOG, CLAUDE.md | ✅ done |
-| 20 | GitHub Actions CI workflow (fmt + clippy + test, ubuntu + macos) | ⬜ |
-| 21 | GitHub Actions release workflow (5-target cross-compile + GitHub Release) | ⬜ |
-| 22 | Create `blvp/homebrew-tap` repo + `Formula/claude-frontmatter-lsp.rb` | ⬜ |
-| 23 | Tag `v0.1.0` and push — triggers release workflow | ⬜ |
+| 20 | GitHub Actions CI workflow (fmt + clippy + test, ubuntu + macos) | ✅ done |
+| 21 | GitHub Actions release workflow (5-target cross-compile + GitHub Release) | ✅ done |
+| 22 | Create `blvp/homebrew-tap` repo + `Formula/claude-frontmatter-lsp.rb` | ✅ done |
+| 23 | Tag `v0.1.0` and push — triggers release workflow | ✅ done |
 
 ---
 
@@ -162,8 +162,8 @@ Debug tracing: `RUST_LOG=claude_frontmatter_lsp=debug nvim myfile.md`
 
 ## Configuration Reference (initializationOptions)
 
-> **v0.1.0:** All values below are hardcoded defaults. The keys are not yet read from
-> `initializationOptions`; config plumbing is deferred to a v0.1.x patch.
+> **v0.2.0:** All values below are hardcoded defaults. The keys are not yet read from
+> `initializationOptions`; config plumbing is deferred to a later release.
 
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|

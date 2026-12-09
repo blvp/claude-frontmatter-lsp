@@ -37,12 +37,8 @@ and filters internally.
 ### Homebrew (macOS / Linux)
 
 ```sh
-brew tap blvp/tap
-brew install claude-frontmatter-lsp
+brew install blvp/tap/claude-frontmatter-lsp
 ```
-
-> **Note:** The `blvp/tap` Homebrew tap is not yet published; this command is documented here for
-> the v0.1.x release. Until it is available, use one of the methods below.
 
 ### Pre-built binaries
 
