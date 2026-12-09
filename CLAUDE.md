@@ -2,9 +2,9 @@
 
 ## Project Status
 
-**v0.2.0 — released.** Distributed via GitHub Releases and the `blvp/tap` Homebrew tap.
+**v0.3.0 — released.** Distributed via GitHub Releases and the `blvp/tap` Homebrew tap.
 Rust LSP server binary only. No Lua plugin — users wire it up via Neovim's native `vim.lsp.config`.
-All 23 planned implementation tasks complete. 128 tests pass (unit + LSP harness + stdio e2e).
+All 23 planned implementation tasks complete. 161 tests pass (unit + LSP harness + stdio e2e).
 
 ### Distribution To-Do
 

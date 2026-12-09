@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Added
 - Workspace graph rules across `.claude/` files, published for every file (#8): unresolved references (CFL101–CFL111: `skills:`, `agent:`, `Skill(x)`/`Agent(x)`, `mcp__` servers, duplicate names, shadowed commands, built-in overrides, non-preloadable skills, the 32-preload limit) and capability mismatches (CFL201–CFL206: tool gaps between a skill's `allowed-tools` and its agent, `disallowedTools` cancellations, `permissionMode` conflicts, background-fork tool gaps). The repo is the source of truth; nothing outside it is indexed.
 - Quick fixes as code actions: did-you-mean, add missing tools to `tools:`, add `context: fork`, add `background: false` (#8).
