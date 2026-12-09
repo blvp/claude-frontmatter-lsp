@@ -74,7 +74,8 @@ pub fn validate_inner(
             continue;
         }
         let f = schema.field(&field.name).unwrap();
-        validate_field_value(rope, text, f, field, &mut out);
+        let lenient_bool = matches!(schema.name, "skill" | "command");
+        validate_field_value(rope, text, f, field, lenient_bool, &mut out);
     }
 
     // 3. Required fields.
@@ -131,8 +132,8 @@ pub fn validate_inner(
         }
     }
 
-    // 6. Cross-ref: warn on unresolved `agent:` field in skill files.
-    if schema.name == "skill" {
+    // 6. Cross-ref: warn on unresolved `agent:` field in skill and command files.
+    if matches!(schema.name, "skill" | "command") {
         if let (Some(ws), Some(root)) = (workspace, root) {
             let _ = ws.ensure_indexed(root);
             let indexed = ws.subagents(root);
@@ -161,6 +162,7 @@ fn validate_field_value(
     text: &str,
     f: &FieldDef,
     field: &crate::frontmatter::ParsedField,
+    lenient_bool: bool,
     out: &mut Vec<Diagnostic>,
 ) {
     let raw = &text[field.value_span.clone()];
@@ -169,16 +171,17 @@ fn validate_field_value(
     match &f.value_kind {
         ValueKind::Slug { max_len } => {
             if let Some(v) = scalar {
-                let valid = !v.is_empty()
-                    && v.len() <= *max_len
-                    && v.chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-                if !valid {
+                if !is_spec_slug(v, *max_len) {
+                    // Claude Code loads non-spec names (e.g. plugin `ns:name`), but
+                    // claude.ai uploads and the Skills API reject them.
                     out.push(diagnostic(
                         rope,
                         field.value_span.clone(),
-                        DiagnosticSeverity::ERROR,
-                        format!("`{}` must match ^[a-z0-9-]{{1,{}}}$", f.name, max_len),
+                        DiagnosticSeverity::WARNING,
+                        format!(
+                            "`{}` doesn't follow the Agent Skills spec (^[a-z0-9]+(-[a-z0-9]+)*$, max {} chars); claude.ai uploads and the Skills API will reject it",
+                            f.name, max_len
+                        ),
                     ));
                 }
             }
@@ -189,6 +192,8 @@ fn validate_field_value(
                 let bad = v.chars().find(|c| forbidden.contains(c));
                 let msg = if v.trim().is_empty() {
                     Some(format!("`{}` must not be empty", f.name))
+                } else if v.starts_with('-') {
+                    Some(format!("`{}` must not start with `-`", f.name))
                 } else if len > *max_len {
                     Some(format!(
                         "`{}` is {len} characters; the limit is {max_len}",
@@ -209,14 +214,78 @@ fn validate_field_value(
         }
         ValueKind::Bool => {
             if let Some(v) = scalar {
-                if !matches!(v, "true" | "false") {
+                // Skills/commands also accept yes/no/on/off/1/0 in any case
+                // (https://code.claude.com/docs/en/skills#frontmatter-reference).
+                let ok = if lenient_bool {
+                    matches!(
+                        v.to_ascii_lowercase().as_str(),
+                        "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0"
+                    )
+                } else {
+                    matches!(v, "true" | "false")
+                };
+                if !ok {
+                    let msg = if lenient_bool {
+                        format!(
+                            "`{}` must be a boolean (`true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`)",
+                            f.name
+                        )
+                    } else {
+                        format!("`{}` must be `true` or `false`", f.name)
+                    };
                     out.push(diagnostic(
                         rope,
                         field.value_span.clone(),
                         DiagnosticSeverity::ERROR,
-                        format!("`{}` must be `true` or `false`", f.name),
+                        msg,
                     ));
                 }
+            }
+        }
+        ValueKind::IntAtLeast(min) => {
+            let n = field
+                .value
+                .data
+                .as_integer()
+                .or_else(|| scalar.and_then(|v| v.parse::<i64>().ok()));
+            let msg = match n {
+                Some(n) if n >= *min => None,
+                Some(n) => Some(format!("`{}` is {n}; the minimum is {min}", f.name)),
+                None => Some(format!("`{}` must be an integer", f.name)),
+            };
+            if let Some(msg) = msg {
+                out.push(diagnostic(
+                    rope,
+                    field.value_span.clone(),
+                    DiagnosticSeverity::ERROR,
+                    msg,
+                ));
+            }
+        }
+        ValueKind::BoundedString { max_len } => {
+            if let Some(v) = scalar {
+                let len = v.chars().count();
+                if len > *max_len {
+                    out.push(diagnostic(
+                        rope,
+                        field.value_span.clone(),
+                        DiagnosticSeverity::WARNING,
+                        format!("`{}` is {len} characters; the limit is {max_len}", f.name),
+                    ));
+                }
+            }
+        }
+        ValueKind::Object => {
+            if !field.value.data.is_mapping() {
+                out.push(diagnostic(
+                    rope,
+                    field.value_span.clone(),
+                    DiagnosticSeverity::WARNING,
+                    format!(
+                        "`{}` must be a YAML map; Claude Code ignores other values",
+                        f.name
+                    ),
+                ));
             }
         }
         ValueKind::Int => {
@@ -285,6 +354,18 @@ fn validate_field_value(
             let _ = raw;
         }
     }
+}
+
+/// Agent Skills spec `name`: 1..=max_len of `[a-z0-9-]`, no leading/trailing
+/// hyphen, no `--`. https://agentskills.io/specification#name-field
+fn is_spec_slug(v: &str, max_len: usize) -> bool {
+    !v.is_empty()
+        && v.chars().count() <= max_len
+        && v.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !v.starts_with('-')
+        && !v.ends_with('-')
+        && !v.contains("--")
 }
 
 fn combined_description_len(parsed: &Parsed) -> usize {

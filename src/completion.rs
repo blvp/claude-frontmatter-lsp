@@ -250,6 +250,8 @@ fn value_kind_short(k: &ValueKind) -> &'static str {
         ValueKind::Int => "integer",
         ValueKind::Slug { .. } => "slug",
         ValueKind::Name { .. } => "string",
+        ValueKind::IntAtLeast(_) => "integer",
+        ValueKind::BoundedString { .. } => "string",
         ValueKind::Enum(_) | ValueKind::EnumOrPattern { .. } => "enum",
         ValueKind::ToolList => "tools",
         ValueKind::AgentRef => "subagent",

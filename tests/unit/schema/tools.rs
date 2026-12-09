@@ -14,3 +14,13 @@ fn includes_core_tools() {
         assert!(KNOWN_TOOLS.contains(&required), "{required} missing");
     }
 }
+
+#[test]
+fn tracks_tools_reference() {
+    for t in ["Agent", "AskUserQuestion", "PowerShell", "Monitor", "LSP"] {
+        assert!(KNOWN_TOOLS.contains(&t), "{t} missing");
+    }
+    for gone in ["Task", "TaskOutput"] {
+        assert!(!KNOWN_TOOLS.contains(&gone), "{gone} should be absent");
+    }
+}

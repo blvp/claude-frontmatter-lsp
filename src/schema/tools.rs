@@ -1,23 +1,61 @@
-/// Names of well-known tools that can appear in `allowed-tools`, `tools`, or `disallowedTools`.
-/// The list does not include parameterized forms (e.g. `Bash(git *)`); completion handles those
-/// as snippet variants.
+/// Built-in tool names that can appear in `allowed-tools`, `disallowed-tools`, `tools`,
+/// or `disallowedTools`. Parameterized forms (e.g. `Bash(git *)`) are offered as
+/// completion snippets instead.
+///
+/// Source: https://code.claude.com/docs/en/tools-reference (table of tools).
+/// `TaskOutput` (removed in v2.1.277) and `Task` (renamed to `Agent`) are omitted.
 pub const KNOWN_TOOLS: &[&str] = &[
-    // File I/O
-    "Read",
-    "Write",
-    "Edit",
-    "NotebookEdit",
-    // Search / shell
+    "Agent",
+    "Artifact",
+    "AskUserQuestion",
     "Bash",
-    "Grep",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "Edit",
+    "EndConversation",
+    "EnterPlanMode",
+    "EnterWorktree",
+    "ExitPlanMode",
+    "ExitWorktree",
     "Glob",
-    // Web
+    "Grep",
+    "ListAgents",
+    "ListMcpResourcesTool",
+    "ListPlugins",
+    "ListSkills",
+    "LSP",
+    "Monitor",
+    "NotebookEdit",
+    "PowerShell",
+    "propose_skills",
+    "PushNotification",
+    "Read",
+    "ReadMcpResourceTool",
+    "RemoteTrigger",
+    "REPL",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "SearchPlugins",
+    "SearchSkills",
+    "SendFeedback",
+    "SendMessage",
+    "SendUserFile",
+    "ShareOnboardingGuide",
+    "Skill",
+    "SubagentHandback",
+    "SuggestPluginInstall",
+    "SuggestSkills",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskStop",
+    "TaskUpdate",
+    "TodoWrite",
+    "ToolSearch",
+    "WaitForMcpServers",
     "WebFetch",
     "WebSearch",
-    // Orchestration
-    "Skill",
-    "Agent",
-    "Task",
-    // Permissions / planning meta-tools
-    "ExitPlanMode",
+    "Workflow",
+    "Write",
 ];
