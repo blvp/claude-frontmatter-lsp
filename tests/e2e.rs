@@ -889,3 +889,84 @@ async fn graph_findings_survive_did_close() {
     assert!(find_diag(&d, "`effort`").is_none(), "{d:?}");
     assert_eq!(with_code(&d, "CFL103").len(), 1, "{d:?}");
 }
+
+/// Pull mode (opt-in): `workspace/diagnostic` reports every file, opened or
+/// not; nothing is pushed; an edit that changes another file's findings sends
+/// `workspace/diagnostic/refresh`.
+#[tokio::test]
+async fn graph_pull_mode_serves_workspace_diagnostics() {
+    let ws = Workspace::new();
+    let agent = ws.write(
+        ".claude/agents/a.md",
+        "---\nname: a\ndescription: d\ntools: Read\nskills: [s, ghost]\n---\n",
+    );
+    let v1 = "---\ndescription: d\neffort: nope\nallowed-tools: Read\n---\n";
+    let skill = ws.write(".claude/skills/s/SKILL.md", v1);
+    let (client, resp) =
+        LspClient::start_pull(Some(&ws.root()), json!({ "diagnostics_mode": "pull" })).await;
+    let caps = &resp["result"]["capabilities"]["diagnosticProvider"];
+    assert_eq!(caps["workspaceDiagnostics"], true, "{resp}");
+    assert_eq!(caps["interFileDependencies"], true);
+
+    let report = client
+        .request("workspace/diagnostic", json!({ "previousResultIds": [] }))
+        .await;
+    let items = report["result"]["items"].as_array().unwrap().clone();
+    let for_uri = |items: &[Value], uri: &str| -> Vec<Value> {
+        items
+            .iter()
+            .find(|i| i["uri"] == uri)
+            .map(|i| i["items"].as_array().unwrap().clone())
+            .unwrap_or_else(|| panic!("no report for {uri}: {items:?}"))
+    };
+    assert_eq!(with_code(&for_uri(&items, &agent), "CFL101").len(), 1);
+    // Unopened: graph findings only, no schema diagnostics yet.
+    assert!(for_uri(&items, &skill).is_empty());
+
+    client.did_open(&skill, v1).await;
+    let doc = client
+        .request(
+            "textDocument/diagnostic",
+            json!({ "textDocument": { "uri": skill } }),
+        )
+        .await;
+    assert_eq!(doc["result"]["kind"], "full");
+    let d = doc["result"]["items"].as_array().unwrap().clone();
+    assert!(find_diag(&d, "`effort` must be one of").is_some(), "{doc}");
+
+    client
+        .did_change_full(
+            &skill,
+            2,
+            "---\ndescription: d\nallowed-tools: Read Bash\n---\n",
+        )
+        .await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while client.seen("workspace/diagnostic/refresh").await.is_empty() {
+        assert!(Instant::now() < deadline, "no workspace/diagnostic/refresh");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let report = client
+        .request("workspace/diagnostic", json!({ "previousResultIds": [] }))
+        .await;
+    let items = report["result"]["items"].as_array().unwrap().clone();
+    assert_eq!(with_code(&for_uri(&items, &agent), "CFL201").len(), 1);
+    let pushed = client.seen("textDocument/publishDiagnostics").await;
+    client.shutdown().await;
+    assert!(pushed.is_empty(), "pull mode must not push: {pushed:?}");
+}
+
+/// A pull-capable client still gets push (workspace-wide) unless it opts in.
+#[tokio::test]
+async fn graph_push_is_default_even_for_pull_capable_clients() {
+    let ws = Workspace::new();
+    let agent = ws.write(
+        ".claude/agents/a.md",
+        "---\nname: a\ndescription: d\nskills: ghost\n---\n",
+    );
+    let (client, resp) = LspClient::start_pull(Some(&ws.root()), Value::Null).await;
+    assert!(resp["result"]["capabilities"]["diagnosticProvider"].is_null());
+    let d = client.diagnostics(&agent).await;
+    client.shutdown().await;
+    assert_eq!(with_code(&d, "CFL101").len(), 1);
+}

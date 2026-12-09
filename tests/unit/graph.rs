@@ -200,14 +200,36 @@ fn mcp_server_must_be_declared_in_repo() {
 }
 
 #[test]
-fn external_mcp_allowlist_silences() {
-    let r = Repo::new(&[(A, &agent("a", "tools: mcp__claude_ai_Slack__send\n"))]);
-    let cfg = ServerConfig {
-        mcp_external_servers: vec!["claude_ai_Slack".into()],
-        ..Default::default()
-    };
-    assert!(r.analyze_with(&cfg)[A].is_empty());
-    assert_eq!(codes(&r.analyze()[A]), vec!["CFL105"]);
+fn connector_declared_by_agent_mcp_servers_ref() {
+    let r = Repo::new(&[
+        (
+            A,
+            &agent(
+                "a",
+                "tools: mcp__claude_ai_Slack__send\nmcpServers:\n  - \"claude.ai Slack\"\n",
+            ),
+        ),
+        (
+            ".claude/agents/b.md",
+            &agent("b", "tools: mcp__claude_ai_Slack__send\n"),
+        ),
+        (
+            ".claude/skills/s/SKILL.md",
+            &skill("allowed-tools: mcp__claude_ai_Slack__send\n"),
+        ),
+    ]);
+    let all = r.analyze();
+    assert!(all[A].is_empty(), "{:?}", all[A]);
+    // Undeclared in another agent, and skills have no way to declare it.
+    let b = with_code(&all[".claude/agents/b.md"], "CFL105");
+    assert_eq!(b.len(), 1);
+    assert!(
+        b[0].message
+            .contains("add `\"claude.ai Slack\"` to this agent's `mcpServers`"),
+        "{}",
+        b[0].message
+    );
+    assert_eq!(codes(&all[".claude/skills/s/SKILL.md"]), vec!["CFL105"]);
 }
 
 #[test]
@@ -477,8 +499,7 @@ fn severity_overrides_by_code_or_slug_and_off() {
 #[test]
 fn config_reads_nested_settings_shape() {
     let c = ServerConfig::from_value(serde_json::json!({
-        "claude-frontmatter-lsp": { "rules": { "CFL108": "off" }, "mcp_external_servers": ["x"] }
+        "claude-frontmatter-lsp": { "rules": { "CFL108": "off" } }
     }));
     assert_eq!(c.rules["CFL108"], "off");
-    assert_eq!(c.mcp_external_servers, vec!["x"]);
 }

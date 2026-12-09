@@ -170,8 +170,8 @@ Debug tracing: `RUST_LOG=claude_frontmatter_lsp=debug nvim myfile.md`
 | `diagnostics_debounce_ms` | u64 | 300 | Diagnostic publish debounce in milliseconds |
 | `diagnostics_enabled` | bool | true | Off-switch for diagnostics |
 | `body_vars_enabled` | bool | true | Disable body-variable completion |
+| `diagnostics_mode` | string | `push` | **Wired.** `pull` = serve textDocument/workspace diagnostic, never push (fixed at initialize) |
 | `rules` | map | `{}` | **Wired.** Rule severity by code/slug; `off` disables |
-| `mcp_external_servers` | string[] | `[]` | **Wired.** MCP servers allowed to live outside the repo |
 
 ---
 
@@ -195,6 +195,8 @@ Debug tracing: `RUST_LOG=claude_frontmatter_lsp=debug nvim myfile.md`
 
 - Workspace graph policy: the repo is the source of truth. Never index `~/.claude`, plugins, or
   `settings.local.json`; a ref resolving only there is a real defect for cloud sessions.
+  claude.ai connectors are declared per agent via `mcpServers: ["claude.ai <Name>"]` (Pavel's
+  call); skills can't declare them, so connector tools in skills stay flagged.
   The graph is rebuilt per analysis (cheap); `Engine::analyze_root` serializes per root and only
   republishes files whose graph diagnostics changed (plus the triggering document).
 

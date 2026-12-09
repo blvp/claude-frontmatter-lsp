@@ -1,6 +1,6 @@
 //! Turn rule findings into LSP diagnostics, one list per graph file.
 
-use super::rules::{self, Finding, Options, Severity};
+use super::rules::{self, Finding, Severity};
 use super::Graph;
 use crate::config::ServerConfig;
 use crate::document::byte_to_lsp_pos;
@@ -13,9 +13,6 @@ use tower_lsp::lsp_types::*;
 /// Run every rule over `g`. The result has an entry (possibly empty) for every
 /// file in the graph, so a fixed problem clears.
 pub fn analyze(g: &Graph, cfg: &ServerConfig) -> HashMap<Url, Vec<Diagnostic>> {
-    let opts = Options {
-        external_mcp_servers: cfg.mcp_external_servers.clone(),
-    };
     let ropes: Vec<Rope> = g.files.iter().map(|f| Rope::from_str(&f.text)).collect();
     let range = |file: usize, span: &Range<usize>| Range_ {
         start: byte_to_lsp_pos(&ropes[file], span.start),
@@ -24,7 +21,7 @@ pub fn analyze(g: &Graph, cfg: &ServerConfig) -> HashMap<Url, Vec<Diagnostic>> {
 
     let mut out: HashMap<Url, Vec<Diagnostic>> =
         g.files.iter().map(|f| (f.uri.clone(), vec![])).collect();
-    for f in rules::run(g, &opts) {
+    for f in rules::run(g) {
         let Finding {
             rule,
             file,

@@ -139,13 +139,24 @@ Each diagnostic carries its rule code; the message ends with the rule's slug.
 | CFL205 | `permission-mode-conflict` | warning (`plan`) / info (`dontAsk`) | `permissionMode` that blocks what the skills need |
 | CFL206 | `background-fork-tool-gap` | warning | A background `context: fork` skill needing tools background subagents don't get |
 
+**claude.ai connectors** live outside the repo by definition. An agent declares the ones it depends
+on with a string entry in its own `mcpServers`, using the connector's display name, the same form
+Claude Code uses for any already-configured server:
+
+```yaml
+mcpServers:
+  - "claude.ai Slack"   # makes mcp__claude_ai_Slack__* resolve for this agent
+```
+
+Skills have no `mcpServers` field, so a skill calling connector tools directly is reported.
+
 A skill's `allowed-tools` only pre-approves tools; it never adds one to an agent's pool. The tier 2
 rules (CFL2xx) use it as the statement of what the skill needs.
 
 ## Configuration (`initializationOptions`)
 
 Read from `initializationOptions` and from `workspace/didChangeConfiguration` (either the object
-itself or nested under `"claude-frontmatter-lsp"`). Only `rules` and `mcp_external_servers` are wired
+itself or nested under `"claude-frontmatter-lsp"`). Only `rules` and `diagnostics_mode` are wired
 so far; the other keys are documented defaults.
 
 | Key | Type | Default | Notes |
@@ -153,15 +164,15 @@ so far; the other keys are documented defaults.
 | `diagnostics_debounce_ms` | u64 | 300 | Diagnostic publish debounce in milliseconds |
 | `diagnostics_enabled` | bool | true | Set to `false` to disable diagnostics and keep only completion + hover |
 | `body_vars_enabled` | bool | true | Set to `false` to disable body-variable completion |
+| `diagnostics_mode` | `"push"` \| `"pull"` | `"push"` | `push` publishes every file in the workspace, opened or not. `pull` (if the client supports LSP 3.17 pull diagnostics) answers `textDocument/diagnostic` and `workspace/diagnostic`, sends `workspace/diagnostic/refresh` when the graph changes, and never pushes |
 | `rules` | map | `{}` | Per-rule severity by code or slug: `error`, `warning`, `info`, `hint`, `off` |
-| `mcp_external_servers` | string[] | `[]` | MCP servers that live outside the repo on purpose (e.g. claude.ai connectors) |
 
 ```lua
 vim.lsp.config["claude-frontmatter-lsp"] = {
   -- …
   init_options = {
     rules = { ["overrides-builtin"] = "off", CFL105 = "error" },
-    mcp_external_servers = { "claude_ai_Slack" },
+    -- diagnostics_mode = "pull",  -- then run vim.lsp.buf.workspace_diagnostics() (nvim 0.11+)
   },
 }
 ```

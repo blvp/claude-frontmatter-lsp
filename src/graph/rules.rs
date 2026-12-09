@@ -2,7 +2,7 @@
 //! (`CFL1xx` unresolved references, `CFL2xx` capability mismatches), a slug,
 //! and a default severity the user can override or turn off.
 
-use super::tools::{normalize_server, ListShape, ToolEntry, ToolList};
+use super::tools::{ListShape, ToolEntry, ToolList};
 use super::{
     suggest::did_you_mean, AgentNode, EdgeKind, FileId, Graph, NodeId, SkillNode, Target,
     BUNDLED_NOT_PRELOADABLE,
@@ -156,12 +156,6 @@ impl Finding {
     }
 }
 
-#[derive(Debug, Default, Clone)]
-pub struct Options {
-    /// MCP servers that exist outside the repo on purpose (e.g. claude.ai connectors).
-    pub external_mcp_servers: Vec<String>,
-}
-
 /// Subagents never get these, whatever `tools` says.
 /// https://code.claude.com/docs/en/sub-agents#available-tools
 const SUBAGENT_EXCLUDED: &[&str] = &[
@@ -216,9 +210,9 @@ fn prompts(tool: &str) -> bool {
     ) || tool.starts_with("mcp__")
 }
 
-pub fn run(g: &Graph, opts: &Options) -> Vec<Finding> {
+pub fn run(g: &Graph) -> Vec<Finding> {
     let mut out = Vec::new();
-    unresolved(g, opts, &mut out);
+    unresolved(g, &mut out);
     names(g, &mut out);
     preload_limits(g, &mut out);
     agent_tool_lists(g, &mut out);
@@ -257,14 +251,9 @@ fn hint(names: &[String]) -> String {
     }
 }
 
-fn unresolved(g: &Graph, opts: &Options, out: &mut Vec<Finding>) {
+fn unresolved(g: &Graph, out: &mut Vec<Finding>) {
     let skills = g.skill_names();
     let agents = g.agent_names();
-    let external: HashSet<String> = opts
-        .external_mcp_servers
-        .iter()
-        .map(|s| normalize_server(s))
-        .collect();
     let mut servers: Vec<String> = g.mcp_servers.iter().cloned().collect();
     servers.sort();
 
@@ -294,14 +283,13 @@ fn unresolved(g: &Graph, opts: &Options, out: &mut Vec<Finding>) {
                 &agents,
             ),
             EdgeKind::UsesMcp => {
-                if external.contains(&normalize_server(name)) {
-                    continue;
-                }
-                (
-                    Rule::UnresolvedMcpServer,
-                    format!("MCP server `{name}` isn't declared in `.mcp.json`, `.claude/settings.json`, or this agent's inline `mcpServers`"),
-                    &servers,
-                )
+                let connector = name.starts_with("claude_ai_");
+                let msg = if connector {
+                    format!("Connector `{name}` isn't declared: add `\"claude.ai {}\"` to this agent's `mcpServers` (skills can't declare connectors)", name.trim_start_matches("claude_ai_"))
+                } else {
+                    format!("MCP server `{name}` isn't declared in `.mcp.json`, `.claude/settings.json`, or this agent's `mcpServers`")
+                };
+                (Rule::UnresolvedMcpServer, msg, &servers)
             }
         };
         let sugg = did_you_mean(name, candidates);

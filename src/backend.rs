@@ -28,6 +28,12 @@ struct Engine {
     graph_diags: Arc<DashMap<PathBuf, HashMap<Url, Vec<Diagnostic>>>>,
     /// Serializes analyses of one root so publishes never go out of order.
     root_locks: Arc<DashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    /// Pull mode: the client asks (`textDocument/diagnostic`, `workspace/diagnostic`);
+    /// the server never pushes and only sends `workspace/diagnostic/refresh`.
+    pull: Arc<AtomicBool>,
+    refresh_support: Arc<AtomicBool>,
+    /// Workspace-folder roots that hold `.claude/`.
+    folders: Arc<std::sync::Mutex<Vec<PathBuf>>>,
 }
 
 impl Engine {
@@ -61,6 +67,16 @@ impl Engine {
             .graph_diags
             .insert(root, fresh.clone())
             .unwrap_or_default();
+        if self.pull.load(Ordering::Relaxed) {
+            if prev != fresh && self.refresh_support.load(Ordering::Relaxed) {
+                let client = self.client.clone();
+                // Spawned: the client answers the request after pulling again.
+                tokio::spawn(async move {
+                    let _ = client.workspace_diagnostic_refresh().await;
+                });
+            }
+            return;
+        }
         let mut targets: Vec<Url> = fresh.keys().chain(prev.keys()).cloned().collect();
         targets.extend(force.iter().cloned());
         targets.sort();
@@ -74,16 +90,68 @@ impl Engine {
         }
     }
 
-    /// Publish `graph` diagnostics for `uri`, plus schema diagnostics if it's open.
-    async fn publish_merged(&self, uri: Url, graph: Vec<Diagnostic>) {
-        let version = self.documents.get_version(&uri);
-        let mut diags = if version.is_some() {
-            validate_document(&uri, &self.documents)
+    /// Schema diagnostics (when `uri` is open) followed by `graph`.
+    fn merged(&self, uri: &Url, graph: Vec<Diagnostic>) -> Vec<Diagnostic> {
+        let mut diags = if self.documents.get_version(uri).is_some() {
+            validate_document(uri, &self.documents)
         } else {
             vec![]
         };
         diags.extend(graph);
+        diags
+    }
+
+    /// Publish `graph` diagnostics for `uri`, plus schema diagnostics if it's open.
+    async fn publish_merged(&self, uri: Url, graph: Vec<Diagnostic>) {
+        if self.pull.load(Ordering::Relaxed) {
+            return;
+        }
+        let version = self.documents.get_version(&uri);
+        let diags = self.merged(&uri, graph);
         self.client.publish_diagnostics(uri, diags, version).await;
+    }
+
+    /// Current graph diagnostics for `uri` (after a fresh analysis of its root).
+    async fn pull_document(&self, uri: &Url) -> Vec<Diagnostic> {
+        let graph = match find_workspace_root(uri) {
+            Some(root) => {
+                self.analyze_root(root.clone(), &[]).await;
+                self.graph_diags
+                    .get(&root)
+                    .and_then(|m| m.get(uri).cloned())
+                    .unwrap_or_default()
+            }
+            None => vec![],
+        };
+        self.merged(uri, graph)
+    }
+
+    /// Every file of every known root, freshly analyzed.
+    async fn pull_workspace(&self) -> Vec<WorkspaceDocumentDiagnosticReport> {
+        let mut roots = self.known_roots();
+        roots.extend(self.folders.lock().unwrap().iter().cloned());
+        roots.sort();
+        roots.dedup();
+        let mut items = Vec::new();
+        for root in roots {
+            self.analyze_root(root.clone(), &[]).await;
+            let Some(map) = self.graph_diags.get(&root).map(|m| m.clone()) else {
+                continue;
+            };
+            for (uri, graph) in map {
+                items.push(WorkspaceDocumentDiagnosticReport::Full(
+                    WorkspaceFullDocumentDiagnosticReport {
+                        version: self.documents.get_version(&uri).map(i64::from),
+                        full_document_diagnostic_report: FullDocumentDiagnosticReport {
+                            result_id: None,
+                            items: self.merged(&uri, graph),
+                        },
+                        uri,
+                    },
+                ));
+            }
+        }
+        items
     }
 
     /// Analyze `uri` (and its root's graph) and publish.
@@ -124,6 +192,9 @@ impl Backend {
                 config: Arc::new(RwLock::new(ServerConfig::default())),
                 graph_diags: Arc::new(DashMap::new()),
                 root_locks: Arc::new(DashMap::new()),
+                pull: Arc::new(AtomicBool::new(false)),
+                refresh_support: Arc::new(AtomicBool::new(false)),
+                folders: Arc::new(std::sync::Mutex::new(vec![])),
             },
             client,
             documents,
@@ -167,6 +238,18 @@ impl Backend {
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
         info!("claude-frontmatter-lsp initializing");
+        let client_pull = params
+            .capabilities
+            .text_document
+            .as_ref()
+            .is_some_and(|t| t.diagnostic.is_some());
+        let refresh = params
+            .capabilities
+            .workspace
+            .as_ref()
+            .and_then(|w| w.diagnostic.as_ref())
+            .and_then(|d| d.refresh_support)
+            .unwrap_or(false);
         let dynamic = params
             .capabilities
             .workspace
@@ -177,17 +260,25 @@ impl LanguageServer for Backend {
         if let Some(opts) = params.initialization_options {
             *self.engine.config.write().unwrap() = ServerConfig::from_value(opts);
         }
+        // Push stays the default: it reports every file without the client asking.
+        let pull = client_pull && self.engine.config.read().unwrap().diagnostics_mode == "pull";
+        self.engine.pull.store(pull, Ordering::Relaxed);
+        self.engine
+            .refresh_support
+            .store(refresh, Ordering::Relaxed);
         #[allow(deprecated)]
         let folders: Vec<Url> = match (params.workspace_folders, params.root_uri) {
             (Some(f), _) if !f.is_empty() => f.into_iter().map(|f| f.uri).collect(),
             (_, Some(u)) => vec![u],
             _ => vec![],
         };
-        *self.initial_roots.lock().unwrap() = folders
+        let roots: Vec<PathBuf> = folders
             .iter()
             .filter_map(|u| u.to_file_path().ok())
             .filter(|p| p.join(".claude").is_dir())
             .collect();
+        *self.engine.folders.lock().unwrap() = roots.clone();
+        *self.initial_roots.lock().unwrap() = roots;
         Ok(InitializeResult {
             server_info: Some(ServerInfo {
                 name: "claude-frontmatter-lsp".into(),
@@ -198,6 +289,14 @@ impl LanguageServer for Backend {
                     TextDocumentSyncKind::INCREMENTAL,
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                diagnostic_provider: pull.then(|| {
+                    DiagnosticServerCapabilities::Options(DiagnosticOptions {
+                        identifier: Some("claude-frontmatter-lsp".into()),
+                        inter_file_dependencies: true,
+                        workspace_diagnostics: true,
+                        ..Default::default()
+                    })
+                }),
                 code_action_provider: Some(CodeActionProviderCapability::Options(
                     CodeActionOptions {
                         code_action_kinds: Some(vec![CodeActionKind::QUICKFIX]),
@@ -290,6 +389,33 @@ impl LanguageServer for Backend {
         for root in self.engine.known_roots() {
             self.engine.analyze_root(root, &[]).await;
         }
+    }
+
+    async fn diagnostic(
+        &self,
+        params: DocumentDiagnosticParams,
+    ) -> Result<DocumentDiagnosticReportResult> {
+        let items = self.engine.pull_document(&params.text_document.uri).await;
+        Ok(DocumentDiagnosticReportResult::Report(
+            DocumentDiagnosticReport::Full(RelatedFullDocumentDiagnosticReport {
+                related_documents: None,
+                full_document_diagnostic_report: FullDocumentDiagnosticReport {
+                    result_id: None,
+                    items,
+                },
+            }),
+        ))
+    }
+
+    async fn workspace_diagnostic(
+        &self,
+        _: WorkspaceDiagnosticParams,
+    ) -> Result<WorkspaceDiagnosticReportResult> {
+        Ok(WorkspaceDiagnosticReportResult::Report(
+            WorkspaceDiagnosticReport {
+                items: self.engine.pull_workspace().await,
+            },
+        ))
     }
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {

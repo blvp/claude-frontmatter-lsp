@@ -59,7 +59,7 @@ pub struct AgentNode {
     pub permission_mode: Option<Spanned>,
     /// `mcpServers` entries that reference an already-configured server by name.
     pub mcp_refs: Vec<Spanned>,
-    /// `mcpServers` entries defined inline (server names).
+    /// `mcpServers` entries defined inline (server names), plus declared connectors.
     pub mcp_inline: HashSet<String>,
     /// `memory:` set: Claude Code adds Read, Write and Edit to the tool pool.
     pub memory: bool,
@@ -223,6 +223,14 @@ impl Graph {
         let mut mcp_inline = HashSet::new();
         if let Some(f) = parsed.field("mcpServers") {
             collect_mcp_servers(text, &parsed, f, &mut mcp_refs, &mut mcp_inline);
+        }
+        // A string ref naming a claude.ai connector (`"claude.ai Slack"`) is how an
+        // agent declares that it depends on one: connectors live outside the repo
+        // by definition, so the declaration itself is what the repo commits to.
+        for r in &mcp_refs {
+            if r.value.starts_with(CONNECTOR_PREFIX) {
+                mcp_inline.insert(r.value.clone());
+            }
         }
         self.agents.push(AgentNode {
             file,
@@ -506,6 +514,10 @@ impl Graph {
         }
     }
 }
+
+/// Display-name prefix of claude.ai connectors in Claude Code (`claude.ai Slack`,
+/// tools `mcp__claude_ai_Slack__…`).
+pub const CONNECTOR_PREFIX: &str = "claude.ai ";
 
 /// Bundled skills ship inside Claude Code, so they resolve in every session.
 /// Source: https://code.claude.com/docs/en/commands (entries marked **Skill**).

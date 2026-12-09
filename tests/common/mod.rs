@@ -112,37 +112,52 @@ impl LspClient {
 
     /// Like [`start`], passing `initializationOptions`.
     pub async fn start_with(root: Option<&std::path::Path>, options: Value) -> (Self, Value) {
+        Self::start_inner(root, options, false).await
+    }
+
+    /// Like [`start_with`], for a client that supports pull diagnostics
+    /// (`textDocument/diagnostic`, `workspace/diagnostic`, refresh).
+    pub async fn start_pull(root: Option<&std::path::Path>, options: Value) -> (Self, Value) {
+        Self::start_inner(root, options, true).await
+    }
+
+    async fn start_inner(
+        root: Option<&std::path::Path>,
+        options: Value,
+        pull: bool,
+    ) -> (Self, Value) {
         let client = Self::spawn().await;
         let root_uri = root.map(|p| format!("file://{}", p.display()));
         let folders =
             root.map(|p| json!([{ "uri": format!("file://{}", p.display()), "name": "ws" }]));
-        let resp = client
-            .request(
-                "initialize",
-                json!({
-                    "processId": std::process::id(),
-                    "rootUri": root_uri,
-                    "workspaceFolders": folders,
-                    "initializationOptions": options,
-                    "capabilities": {
-                        "general": { "positionEncodings": ["utf-16"] },
-                        "textDocument": {
-                            "synchronization": { "didSave": true, "dynamicRegistration": false },
-                            "publishDiagnostics": { "versionSupport": true },
-                            "hover": { "contentFormat": ["markdown", "plaintext"] },
-                            "completion": { "completionItem": { "snippetSupport": true } },
-                            "codeAction": { "codeActionLiteralSupport": { "codeActionKind": { "valueSet": ["quickfix"] } } }
-                        },
-                        "workspace": {
-                            "workspaceFolders": true,
-                            "configuration": false,
-                            "didChangeConfiguration": { "dynamicRegistration": false },
-                            "didChangeWatchedFiles": { "dynamicRegistration": true }
-                        }
-                    }
-                }),
-            )
-            .await;
+        let mut init = json!({
+            "processId": std::process::id(),
+            "rootUri": root_uri,
+            "workspaceFolders": folders,
+            "initializationOptions": options,
+            "capabilities": {
+                "general": { "positionEncodings": ["utf-16"] },
+                "textDocument": {
+                    "synchronization": { "didSave": true, "dynamicRegistration": false },
+                    "publishDiagnostics": { "versionSupport": true },
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
+                    "completion": { "completionItem": { "snippetSupport": true } },
+                    "codeAction": { "codeActionLiteralSupport": { "codeActionKind": { "valueSet": ["quickfix"] } } }
+                },
+                "workspace": {
+                    "workspaceFolders": true,
+                    "configuration": false,
+                    "didChangeConfiguration": { "dynamicRegistration": false },
+                    "didChangeWatchedFiles": { "dynamicRegistration": true }
+                }
+            }
+        });
+        if pull {
+            init["capabilities"]["textDocument"]["diagnostic"] =
+                json!({ "dynamicRegistration": false, "relatedDocumentSupport": false });
+            init["capabilities"]["workspace"]["diagnostic"] = json!({ "refreshSupport": true });
+        }
+        let resp = client.request("initialize", init).await;
         client.notify("initialized", json!({})).await;
         (client, resp)
     }

@@ -1,6 +1,5 @@
 //! Server configuration, read from `initializationOptions` and
-//! `workspace/didChangeConfiguration`. Only `rules` and `mcp_external_servers`
-//! are wired so far; the rest are documented defaults.
+//! `workspace/didChangeConfiguration`. Only `rules` and `diagnostics_mode` are wired so far; the rest are documented defaults.
 
 use crate::graph::rules::{Rule, Severity};
 use serde::Deserialize;
@@ -22,14 +21,18 @@ pub struct ServerConfig {
     /// `error`, `warning`, `info`, `hint`, or `off`.
     #[serde(default)]
     pub rules: HashMap<String, String>,
-    /// MCP servers that live outside the repository on purpose (e.g. claude.ai
-    /// connectors); references to them aren't reported.
-    #[serde(default)]
-    pub mcp_external_servers: Vec<String>,
+    /// `push` (default): publish diagnostics for every file. `pull`: when the
+    /// client supports it, answer `textDocument/diagnostic` and
+    /// `workspace/diagnostic` instead and never push.
+    #[serde(default = "default_mode")]
+    pub diagnostics_mode: String,
 }
 
 fn default_debounce_ms() -> u64 {
     300
+}
+fn default_mode() -> String {
+    "push".into()
 }
 fn default_true() -> bool {
     true
@@ -44,7 +47,7 @@ impl Default for ServerConfig {
             crossref_extra_dirs: vec![],
             body_vars_enabled: true,
             rules: HashMap::new(),
-            mcp_external_servers: vec![],
+            diagnostics_mode: default_mode(),
         }
     }
 }
