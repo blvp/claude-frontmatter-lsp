@@ -162,8 +162,8 @@ Debug tracing: `RUST_LOG=claude_frontmatter_lsp=debug nvim myfile.md`
 
 ## Configuration Reference (initializationOptions)
 
-> **v0.2.0:** All values below are hardcoded defaults. The keys are not yet read from
-> `initializationOptions`; config plumbing is deferred to a later release.
+> Read from `initializationOptions` and `workspace/didChangeConfiguration`. Only the keys marked
+> **Wired** take effect; the rest are hardcoded defaults.
 
 | Key | Type | Default | Notes |
 |-----|------|---------|-------|
