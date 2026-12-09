@@ -670,11 +670,12 @@ fn capability(g: &Graph, out: &mut Vec<Finding>) {
             }
         }
         if !missing.is_empty() {
+            let them = if missing.len() == 1 { "it" } else { "them" };
             let msg = if h.preload {
-                format!("{who} pre-approves {}, but this agent's `tools` doesn't grant them, so the subagent can't call them", ticks(&missing))
+                format!("{who} pre-approves {}, but this agent's `tools` doesn't grant {them}, so the subagent can't call {them}", ticks(&missing))
             } else {
                 format!(
-                    "{who} doesn't grant {} in its `tools`, though this skill pre-approves them",
+                    "{who} doesn't grant {} in its `tools`, though this skill pre-approves {them}",
                     ticks(&missing)
                 )
             };
