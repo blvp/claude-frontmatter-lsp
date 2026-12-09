@@ -409,8 +409,8 @@ async fn hover_skill_name_field_shows_description() {
 
     let contents = result["contents"]["value"].as_str().unwrap_or("");
     assert!(
-        contents.contains("Display name for the skill"),
-        "Expected hover to contain 'Display name for the skill', got: {contents:?}"
+        contents.contains("Command name shown in the `/` menu"),
+        "Expected skill `name` hover text, got: {contents:?}"
     );
 
     client.shutdown().await;

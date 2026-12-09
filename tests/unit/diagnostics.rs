@@ -34,11 +34,15 @@ fn invalid_enum_value_reports_error() {
 }
 
 #[test]
-fn invalid_slug_reports_error() {
-    let diags = run("---\nname: NotASlug!\n---\n");
-    assert!(diags
-        .iter()
-        .any(|d| d.message.contains("name") && d.message.contains("^[a-z0-9-]")));
+fn non_spec_skill_name_is_warning() {
+    for bad in ["NotASlug!", "-lead", "trail-", "double--hyphen", "ns:name"] {
+        let diags = run(&format!("---\nname: {bad}\ndescription: d\n---\n"));
+        assert!(
+            diags.iter().any(|d| d.message.contains("Agent Skills spec")
+                && d.severity == Some(DiagnosticSeverity::WARNING)),
+            "{bad}: {diags:?}"
+        );
+    }
 }
 
 #[test]
@@ -210,4 +214,123 @@ fn output_style_without_name_and_with_flags_is_clean() {
         claude_frontmatter_lsp::schema::output_style::SCHEMA,
     );
     assert!(diags.is_empty(), "got {diags:?}");
+}
+
+// --- docs sync (code.claude.com/docs/en/{skills,sub-agents,output-styles}) ---
+
+#[test]
+fn command_rejects_name_and_paths() {
+    let diags = run_schema(
+        "---\nname: x\npaths: src/**\ndescription: d\n---\n",
+        claude_frontmatter_lsp::schema::command::SCHEMA,
+    );
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("Unknown field `name`")));
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("Unknown field `paths`")));
+}
+
+#[test]
+fn command_accepts_skill_fields() {
+    let diags = run_schema(
+        "---\ndescription: d\nargument-hint: \"[x]\"\ndisallowed-tools: AskUserQuestion\ncontext: fork\nbackground: false\n---\n",
+        claude_frontmatter_lsp::schema::command::SCHEMA,
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+#[test]
+fn skill_bool_accepts_yaml_11_spellings() {
+    for v in ["yes", "No", "ON", "off", "True"] {
+        let diags = run(&format!("---\ndescription: d\nuser-invocable: {v}\n---\n"));
+        assert!(diags.is_empty(), "{v}: {diags:?}");
+    }
+    let diags = run("---\ndescription: d\nuser-invocable: maybe\n---\n");
+    assert!(diags.iter().any(|d| d.message.contains("boolean")));
+}
+
+#[test]
+fn agent_bool_stays_strict() {
+    let diags = run_schema(
+        "---\nname: a\ndescription: d\nbackground: yes\n---\n",
+        claude_frontmatter_lsp::schema::agent::SCHEMA,
+    );
+    assert!(diags.iter().any(|d| d.message.contains("`background`")));
+}
+
+#[test]
+fn agent_name_rejects_leading_hyphen() {
+    let diags = run_schema(
+        "---\nname: -reviewer\ndescription: d\n---\n",
+        claude_frontmatter_lsp::schema::agent::SCHEMA,
+    );
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("start with `-`")
+            && d.severity == Some(DiagnosticSeverity::ERROR)));
+}
+
+#[test]
+fn agent_permission_mode_accepts_manual() {
+    let diags = run_schema(
+        "---\nname: a\ndescription: d\npermissionMode: manual\n---\n",
+        claude_frontmatter_lsp::schema::agent::SCHEMA,
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+#[test]
+fn auto_compact_window_minimum() {
+    let diags = run_schema(
+        "---\nname: a\ndescription: d\nautoCompactWindow: 50000\n---\n",
+        claude_frontmatter_lsp::schema::agent::SCHEMA,
+    );
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("minimum is 100000")));
+}
+
+#[test]
+fn compatibility_over_500_chars_warns() {
+    let long = "x".repeat(501);
+    let diags = run(&format!(
+        "---\ndescription: d\ncompatibility: {long}\n---\n"
+    ));
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("`compatibility` is 501")
+            && d.severity == Some(DiagnosticSeverity::WARNING)));
+}
+
+#[test]
+fn metadata_must_be_map() {
+    let diags = run("---\ndescription: d\nmetadata: v1\n---\n");
+    assert!(diags
+        .iter()
+        .any(|d| d.message.contains("`metadata` must be a YAML map")));
+    let diags = run("---\ndescription: d\nmetadata:\n  version: \"1.0\"\n---\n");
+    assert!(diags.is_empty(), "{diags:?}");
+}
+
+#[test]
+fn builtin_agents_resolve_without_workspace_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".claude/agents")).unwrap();
+    let ws = WorkspaceIndex::new();
+    for a in [
+        "claude",
+        "statusline-setup",
+        "claude-code-guide",
+        "web-fetch",
+    ] {
+        let text = format!("---\ndescription: d\ncontext: fork\nagent: {a}\n---\n");
+        let rope = Rope::from_str(&text);
+        let diags = validate_inner(&text, &rope, skill::SCHEMA, Some(&ws), Some(dir.path()));
+        assert!(
+            !diags.iter().any(|d| d.message.contains("Unknown subagent")),
+            "{a}"
+        );
+    }
 }

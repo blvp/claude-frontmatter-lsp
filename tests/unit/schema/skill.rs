@@ -21,6 +21,10 @@ fn covers_all_documented_fields() {
         "paths",
         "shell",
         "metadata",
+        "disallowed-tools",
+        "background",
+        "license",
+        "compatibility",
     ] {
         assert!(names.contains(&required), "{required} missing");
     }
@@ -39,5 +43,25 @@ fn effort_enum_matches_docs() {
         assert_eq!(variants, &["low", "medium", "high", "xhigh", "max"]);
     } else {
         panic!("effort should be Enum");
+    }
+}
+
+#[test]
+fn model_accepts_model_config_aliases() {
+    // https://code.claude.com/docs/en/model-config#model-aliases
+    let f = SCHEMA.field("model").unwrap();
+    let ValueKind::EnumOrPattern { variants, .. } = f.value_kind else {
+        panic!("model should be EnumOrPattern");
+    };
+    for a in [
+        "inherit",
+        "default",
+        "best",
+        "fable",
+        "opusplan",
+        "sonnet[1m]",
+        "opus[1m]",
+    ] {
+        assert!(variants.contains(&a), "{a} missing");
     }
 }

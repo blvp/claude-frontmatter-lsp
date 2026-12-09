@@ -10,6 +10,9 @@ fn covers_documented_builtins() {
         "${CLAUDE_SESSION_ID}",
         "${CLAUDE_EFFORT}",
         "${CLAUDE_SKILL_DIR}",
+        "${CLAUDE_PROJECT_DIR}",
+        "${CLAUDE_PLUGIN_ROOT}",
+        "${CLAUDE_PLUGIN_DATA}",
     ] {
         assert!(names.contains(&required), "{required} missing from BUILTIN");
     }
